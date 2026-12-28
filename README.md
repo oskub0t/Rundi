@@ -1,10 +1,20 @@
-# Rundi
+# Rundi: free shift schedule maker and employee roster planner
 
-Rundi makes shift schedules in the browser. You describe the shifts, and the people, and it builds a schedule that never breaks a rule: if a shift cannot be filled within the rules, it is left open and shown as open.
+**[Open Rundi at rundi.vercel.app](https://rundi.vercel.app)**. No account and nothing to install.
 
-Rundi suunnittelee työvuorolistat selaimessa. Käyttöliittymä on suomeksi ja englanniksi.
+Rundi is a free, open-source shift scheduler that runs in your browser. You describe the shifts and the people, and it builds the staff schedule for you, then exports it to Excel. It never breaks a rule you have set: if a shift cannot be filled within the rules, it is left open and shown as open. Your data never leaves your device.
 
-## What it does
+*Suomeksi: [Rundi on ilmainen työvuorosuunnittelu selaimessa](#työvuorosuunnittelu-suomeksi).*
+
+[![Rundi shift schedule for twelve people with morning, evening and night shifts](docs/shift-schedule.png)](https://rundi.vercel.app)
+
+## Who it is for
+
+- Teams that work morning, evening and night shifts, and need a fair rota for 1 to 12 weeks at a time
+- Barbers, podiatrists, clinics and other places that take appointments and have a set number of places
+- Employers with contract hours, and groups of self-employed people without them
+
+## Features
 
 - **Setup in three steps**: when, who and what suits each of them, which weeks. The schedule is made straight after. A guided example shows the same on made-up data.
 - **Shifts**: up to six, each with its own times and the fewest and most people it takes. Daily numbers, breaks, required skills, exception days and holidays are optional.
@@ -20,6 +30,15 @@ Rundi suunnittelee työvuorolistat selaimessa. Käyttöliittymä on suomeksi ja 
 
 There is no server. Plans are stored, unencrypted, in the browser's local storage, and a Content Security Policy with `connect-src 'none'` stops the page from sending data anywhere. Clearing the browser's site data deletes the plans, so keep the Excel export as a backup.
 
+## Työvuorosuunnittelu suomeksi
+
+Rundi on ilmainen työvuorosuunnittelun ohjelma, joka toimii selaimessa: **[rundi.vercel.app](https://rundi.vercel.app)**. Kerro vuorot, tekijät ja toiveet, niin Rundi tekee työvuorolistan ja vie sen Exceliin. Tunnuksia ei tarvita, ja tiedot pysyvät omalla laitteellasi.
+
+- Aamu-, ilta- ja yövuorot tai ajanvaraus ja aukioloajat
+- Työntekijät ja yrittäjät, toiveet, vapaat ja omat työajat
+- Lepoaikojen ja työtuntien oletukset pohjautuvat työaikalakiin (872/2019). Tarkista ne omasta työehtosopimuksestasi.
+- Tilastot täyttöasteesta, työtunneista ja vuorojen tasapuolisuudesta
+
 ## Development
 
 ```sh
@@ -32,3 +51,7 @@ npm run build   # type check and production build in dist/
 The planner is in `src/engine/` and has no UI dependencies. It runs in a Web Worker: a greedy first draft, then simulated annealing.
 
 `npm audit` reports advisories through ExcelJS (`unzipper`, `uuid`). `unzipper` belongs to the Node streaming reader and is not in the browser bundle, and ExcelJS calls only `uuid` v4, which the advisory does not cover.
+
+## License
+
+[MIT](LICENSE)

@@ -1,6 +1,8 @@
 {
   "name": "rundi",
   "private": true,
+  "license": "MIT",
+  "homepage": "https://rundi.vercel.app",
   "version": "1.0.0",
   "type": "module",
   "scripts": {
