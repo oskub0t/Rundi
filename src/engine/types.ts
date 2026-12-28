@@ -40,8 +40,8 @@ export interface Employee {
   name: string
   /** self-employed: working-time limits meant for employees do not bind them */
   self: boolean
-  /** hours per week: contract, or for the self-employed what they want */
-  hours: number
+  /** hours per week: contract, or for the self-employed what they want; null = not given, gets an even share of the work */
+  hours: number | null
   skills: string[]
   /** [weekday][shiftId]; missing = 0 */
   prefs: Record<string, Pref>[]
@@ -78,6 +78,8 @@ export interface Project {
   skills: string[]
   /** opening hours of people with their own appointments, instead of work shifts; changes the wording and the starting point */
   open: boolean
+  /** newly added people get an even share of the work instead of set hours */
+  share: boolean
   /** what newly added people are */
   self: boolean
   employees: Employee[]

@@ -70,11 +70,11 @@ export function AddShift({ p, t }: { p: Project; t: T }) {
 /** Plain-language answer to "are there enough people?", nothing when there is nobody yet to count. */
 export function Enough({ p, t, lang }: P) {
   const c = capacity(p), slack = Math.max(8, c.need * 0.05)
-  const per = p.employees.filter(e => e.hours > 0), avg = per.length ? per.reduce((n, e) => n + e.hours, 0) / per.length : 38
+  const some = p.employees.some(e => e.hours === null), avg = Math.max(8, p.employees.length ? c.have / p.employees.length : 38)
   const num = (n: number) => fmtNum(lang, n, 0)
   if (!c.need) return null
   return <p className={`tip ${c.have < c.need - slack ? '' : 'ok'}`} role="status">
-    {c.have < c.need - slack ? t.short(num(c.need), Math.ceil((c.need - c.have) / avg)) : c.have > c.most + slack ? t.tooMuch(num(c.have - c.most)) : t.enough}
+    {c.have < c.need - slack ? t.short(num(c.need), Math.ceil((c.need - c.have) / avg)) : some ? t.enoughPeople : c.have > c.most + slack ? t.tooMuch(num(c.have - c.most)) : t.enough}
   </p>
 }
 
@@ -84,7 +84,7 @@ export function AddPeople({ p, t, onAdded }: { p: Project; t: T; onAdded?: (e: E
   const add = (raw: string) => {
     const names = raw.split(/\r?\n/).map(x => x.split('\t')[0].trim().slice(0, 80)).filter(Boolean).slice(0, 200)
     if (!names.length) return
-    const fresh = names.map(n => newEmployee(n, p.self))
+    const fresh = names.map(n => newEmployee(n, p.self, p.share ? null : 38))
     update(d => { d.employees.push(...fresh) })
     setText(''); onAdded?.(fresh[0])
   }
@@ -191,6 +191,15 @@ export function Crew({ p, t }: { p: Project; t: T }) {
     <div className="ask"><p><b>{t.crew}</b></p>
       <Segmented label={t.crew} value={p.self ? 1 : 0} options={[[0, t.staff], [1, t.selfs]] as const} onChange={v => update(d => { d.self = !!v; d.employees.forEach(e => { e.self = !!v }) })} />
       <p className="quiet small">{mixed ? t.crewMixed : p.self ? t.crewHint.self : t.crewHint.staff}</p></div>
+  )
+}
+
+/** Weekly hours are optional: without them the work is split by availability and the limits of each shift. */
+export function Hours({ p, t }: { p: Project; t: T }) {
+  return (
+    <div className="ask"><p><b>{t.hoursAsk}</b></p>
+      <Segmented label={t.hoursAsk} value={p.share ? 1 : 0} options={[[1, t.hoursShare], [0, t.hoursSet]] as const} onChange={v => update(d => { d.share = !!v; d.employees.forEach(e => { e.hours = v ? null : e.hours ?? 38 }) })} />
+      <p className="quiet small">{p.share ? t.shareHint : t.setHint}</p></div>
   )
 }
 

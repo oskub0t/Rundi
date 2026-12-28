@@ -179,9 +179,9 @@ const Row = memo(function Row({ r, p, a, days, first, t, lang, locks, issueAt, a
   const e = p.employees[r], x = a.people[r], row = p.assignments[e.id] ?? {}, diff = x.hours - x.target
   return (
     <tr>
-      <th scope="row" className="who" data-tip={`${e.name}: ${fmtNum(lang, x.hours)} ${t.h}${x.onCall ? '' : ` (${fmtSigned(lang, diff)})`}`}>
+      <th scope="row" className="who" data-tip={`${e.name}: ${fmtNum(lang, x.hours)} ${t.h}${x.onCall || x.shared ? '' : ` (${fmtSigned(lang, diff)})`}`}>
         <span className="who-name">{e.name}</span>
-        <span className="who-hours num">{fmtNum(lang, x.hours, 0)} {t.h}{!x.onCall && x.total > 0 && <span className="diff">{fmtSigned(lang, diff, 0)}</span>}</span>
+        <span className="who-hours num">{fmtNum(lang, x.hours, 0)} {t.h}{!x.onCall && !x.shared && x.total > 0 && <span className="diff">{fmtSigned(lang, diff, 0)}</span>}</span>
       </th>
       {days.map((iso, c) => {
         const d = toDay(iso), wd = weekday(d), hol = holidayOn(d)?.[lang], s = p.shifts.find(q => q.id === row[iso])

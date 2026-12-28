@@ -97,7 +97,7 @@ export async function buildWorkbook(p: Project, lang: Lang, full: boolean): Prom
   if (full) {
     const add = (n: string) => wb.addWorksheet(sheetName(n))
     table(add(t.nav.team), [t.name, t.perWeek, t.crewIs, t.skills, t.rotationTitle, t.pattern],
-      p.employees.map(e => [e.name, e.hours, e.self ? t.selfOne : t.staffOne, e.skills.join(', '), t.rot[e.rotation.mode],
+      p.employees.map(e => [e.name, e.hours ?? t.shared, e.self ? t.selfOne : t.staffOne, e.skills.join(', '), t.rot[e.rotation.mode],
         e.rotation.mode === 'pattern' ? e.rotation.pattern.map(x => p.shifts.find(s => s.id === x)?.letter[lang] ?? '-').join('') : null]))
     table(add(t.prefsTitle), [t.name, t.shiftTypes, ...t.weekdays],
       p.employees.flatMap(e => p.shifts.map(s => [e.name, s.name[lang], ...e.prefs.map(d => t.pref[String(d[s.id] ?? 0)])])))

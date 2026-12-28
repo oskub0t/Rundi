@@ -145,6 +145,36 @@ describe('opening hours', () => {
   })
 })
 
+describe('without weekly hours', () => {
+  const team = (n: number, open: boolean, tweak: (p: Project) => void = () => {}) => {
+    const p = draftProject('x', open); p.employees = Array.from({ length: n }, (_, i) => newEmployee('P' + i, p.self, null))
+    tweak(p); return p
+  }
+  it('fills up to the most people when there is enough availability, evenly', () => {
+    const a = analyse(solve(team(3, true), 600).p) // 2 places x 5 days x 8 h = 80 h a week for three
+    expect(a.utilization.total).toBeGreaterThan(0.97); expect(a.over).toEqual([]); expect(a.issues).toEqual([])
+    const h = a.people.map(x => x.hours); expect(Math.max(...h) - Math.min(...h)).toBeLessThanOrEqual(8)
+  })
+  it('gives someone with fewer suitable days less, and the others the rest', () => {
+    const p = team(3, true, q => { [0, 1, 2, 3].forEach(d => (q.employees[0].prefs[d].open = -2)) })
+    const c = compile(p)
+    expect(c.contract.map(Math.round)).toEqual([32, 144, 144])
+    const a = analyse(solve(p, 600).p); expect(a.people[0].total).toBeLessThanOrEqual(4); expect(a.utilization.total).toBeGreaterThan(0.95)
+  })
+  it('keeps employees at 40 hours a week and five days when shifts could take more', () => {
+    const a = analyse(solve(team(3, false), 600).p)
+    expect(a.issues).toEqual([]); a.people.forEach(x => { expect(x.target).toBeLessThanOrEqual(160); expect(x.hours).toBeLessThanOrEqual(176) })
+  })
+  it('works around people whose hours are set', () => {
+    const c = compile(team(3, true, q => { q.employees[0].hours = 20 }))
+    expect(c.contract.map(Math.round)).toEqual([80, 120, 120])
+  })
+  it('leave does not have to be worked back', () => {
+    const p = team(4, true, q => { q.employees[0].absences = [{ id: 'a', type: 'annual', from: q.start, to: addDays(q.start, 13) }] })
+    const t = compile(p).contract; expect(t[0]).toBeCloseTo(40); expect(t[1]).toBeCloseTo(280 / 3)
+  })
+})
+
 describe('normalize', () => {
   it('round-trips', () => { const p = sampleProject('en'); expect(normalize(JSON.parse(JSON.stringify(p)))).toEqual(p) })
   it('reads plans saved before there was an upper limit', () => {

@@ -16,20 +16,20 @@ export const defaultShifts = (): Shift[] => [
   { id: 'night', name: { fi: 'Yö', en: 'Night' }, letter: { fi: 'Y', en: 'N' }, start: 1320, duration: 480, unpaidBreak: 0, color: 2, need: [1, 1, 1, 1, 1, 1, 1], max: 1, skills: {} },
 ]
 
-export const newEmployee = (name: string, self = false): Employee => ({
-  id: uid(), name, self, hours: 38, skills: [], prefs: Array.from({ length: 7 }, () => ({})),
+export const newEmployee = (name: string, self = false, hours: number | null = 38): Employee => ({
+  id: uid(), name, self, hours, skills: [], prefs: Array.from({ length: 7 }, () => ({})),
   rotation: { mode: 'free', pattern: [], offset: null }, absences: [],
 })
 
 export const newProject = (name: string): Project => ({
   version: 1, id: uid(), name, start: addDays(mondayOf(todayISO()), 14), weeks: 6,
-  shifts: defaultShifts(), skills: [], open: false, self: false, employees: [], exceptions: [], rules: { ...defaultRules }, weights: { ...defaultWeights },
+  shifts: defaultShifts(), skills: [], open: false, share: false, self: false, employees: [], exceptions: [], rules: { ...defaultRules }, weights: { ...defaultWeights },
   assignments: {}, locks: [], history: {}, carry: {}, generatedAt: null,
 })
 
 /** A first draft for the setup steps: the same few people every day, for the user to correct. */
 export const draftProject = (name: string, open = false): Project => {
-  const p = newProject(name)
+  const p = { ...newProject(name), share: true }
   if (open) return {
     ...p, weeks: 4, setup: 0, open, self: true,
     shifts: [{ id: 'open', name: { fi: 'Päivä', en: 'Day' }, letter: { fi: 'P', en: 'D' }, start: 540, duration: 480, unpaidBreak: 0, color: 3, need: [1, 1, 1, 1, 1, 0, 0], max: 2, skills: {} }],
@@ -87,7 +87,7 @@ export function capacity(p: Project) {
   const c = compile(p)
   let need = 0, most = 0
   for (let d = 0; d < c.days; d++) for (let s = 0; s < c.S; s++) { need += c.need[d * c.S + s] * c.paid[s]; most += c.max[d * c.S + s] * c.paid[s] }
-  const have = c.contract.reduce((a, b) => a + b, 0)
+  const have = c.able.reduce((a, b) => a + b, 0)
   return { need: need / p.weeks, most: most / p.weeks, have: have / p.weeks, slots: c.need.reduce((a, b) => a + b, 0) }
 }
 
@@ -169,7 +169,7 @@ export function normalize(raw: unknown): Project | null {
     const r = obj(e.rotation)
     const mode = ROT.includes(r.mode as RotationMode) ? (r.mode as RotationMode) : 'free'
     return [{
-      id, name: str(e.name, 80) || '?', self: e.self === true, hours: num(e.hours, 0, 60, 38),
+      id, name: str(e.name, 80) || '?', self: e.self === true, hours: e.hours === null ? null : num(e.hours, 0, 60, 38),
       skills: arr(e.skills).filter((s): s is string => typeof s === 'string' && skills.includes(s)),
       prefs: Array.from({ length: 7 }, (_, d) => Object.fromEntries(
         Object.entries(obj(arr(e.prefs)[d])).filter(([k, v]) => ids.has(k) && [1, 0, -1, -2].includes(v as number))) as Record<string, Pref>),
@@ -188,7 +188,7 @@ export function normalize(raw: unknown): Project | null {
   const R = obj(o.rules), d = defaultRules
   const W = obj(o.weights)
   return {
-    ...base, id: safeId(o.id) || uid(), start: mondayOf(o.start), weeks: Math.round(num(o.weeks, 1, 12, 6)), skills, shifts, open: o.open === true, self: o.self === true, employees,
+    ...base, id: safeId(o.id) || uid(), start: mondayOf(o.start), weeks: Math.round(num(o.weeks, 1, 12, 6)), skills, shifts, open: o.open === true, share: o.share === true, self: o.self === true, employees,
     exceptions: arr(o.exceptions).slice(0, 400).map(obj).flatMap(x => isISO(x.date)
       ? [{ date: x.date, need: Object.fromEntries(Object.entries(obj(x.need)).filter(([k]) => ids.has(k)).map(([k, v]) => [k, Math.round(num(v, 0, 99, 0))])) }] : []),
     rules: {

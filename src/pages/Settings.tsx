@@ -5,7 +5,7 @@ import { holidayOn, toDay } from '../engine/dates'
 import { fmtDate, type T } from '../i18n'
 import { update } from '../store'
 import { Icon, More, NumberField, Segmented } from '../ui/ui'
-import { AddShift, editShift, Enough, PeriodFields, ShiftFields } from './parts'
+import { AddShift, editShift, Enough, Hours, PeriodFields, ShiftFields } from './parts'
 
 type Key = Exclude<keyof R, 'holidays'>
 const LIMITS: [Key, number, number, 'h' | ''][] = [
@@ -47,6 +47,7 @@ export function Settings({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
 
       <section className="folds">
         <h2>{t.moreSettings}</h2>
+        <More title={t.hoursTitle}><Hours p={p} t={t} /></More>
         <More title={t.nav.rules}>
           <p className="quiet">{p.employees.some(e => e.self) ? `${t.rulesStaffOnly} ` : ''}{t.hardHint}</p>
           <ul className="settings">{LIMITS.map(([k, min, max, unit]) => (

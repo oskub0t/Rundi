@@ -5,6 +5,8 @@ import { fromDay, toDay } from './dates'
 export interface PersonStats {
   id: string; name: string
   hours: number; contract: number; target: number; onCall: boolean
+  /** no hours given: the target is an even share */
+  shared: boolean
   shifts: number[]; total: number
   nights: number; expNights: number
   weekends: number; expWeekends: number; freeWeekends: number
@@ -124,7 +126,7 @@ export function analyse(p: Project): Analytics {
       (nights / w) * 9 + (quick / w) * 14 + Math.max(0, longest - 4) * 7 + (lone / w) * 9 + (weekends / w) * 6
       + (e.hours ? Math.max(0, hours / w - e.hours) * 2 : 0)))
     return {
-      id: e.id, name: e.name, hours, contract: c.contract[i], target: c.target[i], onCall: e.hours === 0, shifts, total,
+      id: e.id, name: e.name, hours, contract: c.contract[i], target: c.target[i], onCall: e.hours === 0, shared: e.hours === null, shifts, total,
       nights, expNights: c.expNights[i], weekends, expWeekends: c.expWeekends[i], freeWeekends: free,
       preferred: pref, neutral, avoided, wishes, wishesMet, longestRun: longest, quickReturns: quick, loneDaysOff: lone,
       shortestRest: shortest, rotationKept: judged ? kept / judged : null, strain,

@@ -3,7 +3,7 @@ import type { Lang, Project } from '../engine/types'
 import type { T } from '../i18n'
 import { removeCurrent, update } from '../store'
 import { Dialog, Icon, NumberField, Segmented } from '../ui/ui'
-import { AddPeople, AddShift, Crew, Kind, SuitsLine, Enough, PeriodFields, ShiftFields, TimeOffList } from './parts'
+import { AddPeople, AddShift, Crew, Hours, Kind, SuitsLine, Enough, PeriodFields, ShiftFields, TimeOffList } from './parts'
 
 /** Three questions, one screen each. Everything else has a sensible default and lives in Settings. */
 export function Setup({ p, step, t, lang, onDone }: { p: Project; step: number; t: T; lang: Lang; onDone: () => void }) {
@@ -36,11 +36,12 @@ export function Setup({ p, step, t, lang, onDone }: { p: Project; step: number; 
               <ul className="crew" aria-label={t.teamTitle}>
                 {p.employees.map(e => (
                   <li key={e.id}><span className="crew-name">{e.name}</span>
-                    <NumberField hideLabel label={`${e.name}, ${t.hoursWeek}`} unit={t.perWeek} max={60} step={0.5} value={e.hours} onChange={n => update(d => { d.employees.find(x => x.id === e.id)!.hours = n }, `h${e.id}`)} />
+                    {e.hours !== null && <NumberField hideLabel label={`${e.name}, ${t.hoursWeek}`} unit={t.perWeek} max={60} step={0.5} value={e.hours} onChange={n => update(d => { d.employees.find(x => x.id === e.id)!.hours = n }, `h${e.id}`)} />}
                     <button type="button" className="ghost square" aria-label={`${t.remove}: ${e.name}`} onClick={() => update(d => { d.employees = d.employees.filter(x => x.id !== e.id) })}><Icon name="close" /></button>
                     <SuitsLine e={e} p={p} t={t} lang={lang} /></li>
                 ))}
               </ul>
+              <Hours p={p} t={t} />
               <Enough p={p} t={t} lang={lang} />
             </>
           )}

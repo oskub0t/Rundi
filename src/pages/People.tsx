@@ -20,7 +20,7 @@ export function People({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
             {p.employees.map(x => (
               <li key={x.id}>
                 <button type="button" aria-current={x.id === sel || undefined} onClick={() => { setSel(x.id); if (!wide) scrollTo(0, 0) }}>
-                  <span className="who-name">{x.name}</span><span className="num quiet">{fmtNum(lang, x.hours, 2)} {t.perWeek}</span>
+                  <span className="who-name">{x.name}</span><span className="num quiet">{x.hours === null ? t.shared : `${fmtNum(lang, x.hours, 2)} ${t.perWeek}`}</span>
                   {x.absences.length > 0 && <span className="quiet small">{t.abs[x.absences[0].type]} <span className="num">{fmtRange(lang, x.absences[0].from, x.absences[0].to)}</span></span>}
                 </button>
               </li>
@@ -41,8 +41,9 @@ function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; 
       <section>
         <label className="field"><span className="label">{t.name}</span><input name="name" autoComplete="off" value={e.name} maxLength={80} onChange={v => edit(x => { x.name = v.target.value }, 'name')} /></label>
         <Segmented label={t.crewIs} value={e.self ? 1 : 0} options={[[0, t.staffOne], [1, t.selfOne]] as const} onChange={v => edit(x => { x.self = !!v })} />
-        <NumberField label={e.self ? t.wantHours : t.contract} unit={t.h} value={e.hours} max={60} step={0.5} onChange={n => edit(x => { x.hours = n }, 'hours')} describedBy="oncall" />
-        <p className="quiet small" id="oncall">{e.self ? t.onCallSelf : t.onCall}</p>
+        <Segmented label={t.hoursTitle} value={e.hours === null ? 1 : 0} options={[[1, t.hoursShare], [0, t.hoursSet]] as const} onChange={v => edit(x => { x.hours = v ? null : 38 })} />
+        {e.hours !== null && <><NumberField label={e.self ? t.wantHours : t.contract} unit={t.h} value={e.hours} max={60} step={0.5} onChange={n => edit(x => { x.hours = n }, 'hours')} describedBy="oncall" />
+        <p className="quiet small" id="oncall">{e.self ? t.onCallSelf : t.onCall}</p></>}
       </section>
 
       <section><h2>{t.timeOff}</h2><TimeOffList p={p} t={t} lang={lang} only={e} /></section>
@@ -81,7 +82,7 @@ function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; 
 
 function Rotation({ e, p, t, lang, edit }: { e: Employee; p: Project; t: T; lang: Lang; edit: Edit }) {
   const r = e.rotation, presets = patternPresets(p.shifts), ids = ['', ...p.shifts.map(s => s.id)]
-  const gives = cycleHours(p.shifts, r.pattern), diff = gives - e.hours, off = e.hours > 0 && Math.abs(diff) >= 1
+  const gives = cycleHours(p.shifts, r.pattern), diff = gives - (e.hours ?? gives), off = !!e.hours && Math.abs(diff) >= 1
   const same = (x: string[]) => x.length === r.pattern.length && x.every((v, i) => v === r.pattern[i])
   return (
     <>
