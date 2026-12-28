@@ -57,24 +57,25 @@ export function sampleProject(lang: 'fi' | 'en'): Project {
   p.skills = [lead]
   p.shifts[0].skills = { [lead]: 1 }
   p.shifts[1].skills = { [lead]: 1 }
-  const make = (name: string, hours: number, f: Partial<Employee> = {}) => { const e = { ...newEmployee(name), hours, ...f }; p.employees.push(e); return e }
+  // names nobody could take for a real person
+  const make = (fi: string, en: string, hours: number, f: Partial<Employee> = {}) => { const e = { ...newEmployee(lang === 'fi' ? fi : en), hours, ...f }; p.employees.push(e); return e }
   const all = (sid: string, v: Pref, days = [0, 1, 2, 3, 4, 5, 6]) => (e: Employee) => days.forEach(d => (e.prefs[d][sid] = v))
   const abs = (type: AbsenceType, a: number, b: number): Absence => ({ id: uid(), type, from: addDays(p.start, a), to: addDays(p.start, b) })
   const rot = (mode: RotationMode): Rotation => ({ mode, pattern: [], offset: null })
   const L = [lead]
 
-  all('night', -2)(make('Aino Korhonen', 38, { skills: L }))
-  make('Eero Mäkelä', 38, { rotation: rot('forward'), absences: [abs('annual', 14, 27)] })
-  const h = make('Helmi Nieminen', 30, { skills: L }); all('pm', -1)(h); all('night', -2)(h)
-  all('night', 1)(make('Ilmari Laine', 38, { rotation: rot('steady') }))
-  make('Kerttu Heikkinen', 34, { rotation: { mode: 'pattern', pattern: patternPresets(p.shifts)[1].pattern, offset: null } })
-  make('Leevi Koskinen', 38, { skills: L, rotation: rot('forward') })
-  const m = make('Maija Järvinen', 20); all('night', -2)(m); m.prefs[2] = { am: -2, pm: -2, night: -2 }
-  make('Oiva Lehtonen', 34, { rotation: { mode: 'pattern', pattern: patternPresets(p.shifts)[1].pattern, offset: null } })
-  all('pm', 1)(make('Saara Hämäläinen', 38, { skills: L, absences: [abs('wish', 5, 6)] }))
-  make('Toivo Rantanen', 38, { absences: [abs('parental', 21, 41)] })
-  const v = make('Venla Salonen', 30, { skills: L }); all('am', -1, [0, 1, 2, 3, 4])(v)
-  make('Väinö Turunen', 0, { rotation: rot('free') })
+  all('night', -2)(make('Erkki Esimerkki', 'Dora Dummy', 38, { skills: L }))
+  make('Harri Harjoitus', 'Eddie Example', 38, { rotation: rot('forward'), absences: [abs('annual', 14, 27)] })
+  const h = make('Kaisa Kuviteltu', 'Freddie Fictional', 30, { skills: L }); all('pm', -1)(h); all('night', -2)(h)
+  all('night', 1)(make('Keijo Keksitty', 'Ian Imaginary', 38, { rotation: rot('steady') }))
+  make('Leena Luonnos', 'Max Madeup', 34, { rotation: { mode: 'pattern', pattern: patternPresets(p.shifts)[1].pattern, offset: null } })
+  make('Maija Mallikas', 'Molly Mockup', 38, { skills: L, rotation: rot('forward') })
+  const m = make('Niilo Nimetön', 'Norman Nobody', 20); all('night', -2)(m); m.prefs[2] = { am: -2, pm: -2, night: -2 }
+  make('Olli Olematon', 'Penny Placeholder', 34, { rotation: { mode: 'pattern', pattern: patternPresets(p.shifts)[1].pattern, offset: null } })
+  all('pm', 1)(make('Satu Sepitetty', 'Polly Pretend', 38, { skills: L, absences: [abs('wish', 5, 6)] }))
+  make('Tiina Testaaja', 'Sam Sample', 38, { absences: [abs('parental', 21, 41)] })
+  const v = make('Toni Tekaistu', 'Stan Standin', 30, { skills: L }); all('am', -1, [0, 1, 2, 3, 4])(v)
+  make('Veera Vuoronen', 'Tess Tester', 0, { rotation: rot('free') })
   return p
 }
 
