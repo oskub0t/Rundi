@@ -2,7 +2,8 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Lang, Project } from '../engine/types'
 import { standby, type Analytics as A, type PersonStats } from '../engine/analytics'
 import { toDay, weekday } from '../engine/dates'
-import { fmtDate, fmtEur, fmtNum, fmtPct, fmtSigned, type T } from '../i18n'
+import { More } from '../ui/ui'
+import { fmtDate, fmtNum, fmtPct, fmtSigned, type T } from '../i18n'
 
 type Sort = 'name' | 'strain' | 'hours' | 'nights' | 'weekends'
 
@@ -27,7 +28,7 @@ export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lan
     [num(a.issues.length, 0), t.kpiIssues, undefined, a.issues.length > 0],
     [a.prefScore === null ? '–' : fmtPct(lang, a.prefScore), t.kpiPref],
     [num(a.fairness.score, 0), t.kpiFair, t.kpiFairHint],
-    a.cost ? [fmtEur(lang, a.cost.total), t.kpiCost] : [`${num(a.totalHours, 0)} ${t.h}`, t.kpiHours],
+    [`${num(a.totalHours, 0)} ${t.h}`, t.kpiHours],
   ]
   const Head = ({ k, children }: { k: Sort; children: ReactNode }) => <th scope="col" aria-sort={sort === k ? (k === 'name' ? 'ascending' : 'descending') : undefined}><button type="button" onClick={() => setSort(k)}>{children}</button></th>
 
@@ -65,6 +66,9 @@ export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lan
           <Diverging people={people.filter(x => !x.onCall)} t={t} lang={lang} />
         </section>
 
+      </div>
+      <More title={t.moreStats}>
+      <div className="charts">
         <section>
           <h2>{t.chHeat}</h2><p className="quiet">{t.chHeatHint}</p>
           <table className="heat">
@@ -98,28 +102,21 @@ export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lan
             <table className="people-table">
               <thead><tr>
                 <Head k="name">{t.name}</Head><Head k="strain">{t.col.strain}</Head><Head k="hours">{t.kpiHours}</Head><Head k="nights">{t.nightsCol}</Head><Head k="weekends">{t.weekendsCol}</Head>
-                <th scope="col">{t.col.free}</th><th scope="col">{t.col.longest}</th><th scope="col">{t.col.shortest}</th><th scope="col">{t.col.lone}</th><th scope="col">{t.col.pref}</th><th scope="col">{t.col.wishes}</th><th scope="col">{t.col.rot}</th>{a.cost && <th scope="col">{t.col.cost}</th>}
+                <th scope="col">{t.col.free}</th><th scope="col">{t.col.longest}</th><th scope="col">{t.col.shortest}</th><th scope="col">{t.col.lone}</th><th scope="col">{t.col.pref}</th><th scope="col">{t.col.wishes}</th><th scope="col">{t.col.rot}</th>
               </tr></thead>
               <tbody>{sorted.map(x => (
                 <tr key={x.id}><th scope="row">{x.name}</th>
                   <td><span className="meter"><span className="track" aria-hidden="true"><i className="fill-ink" style={{ width: `${x.strain}%` }} /></span><span className="num">{x.strain}</span></span></td>
                   <td className="num">{num(x.hours)}{!x.onCall && <span className="quiet"> {fmtSigned(lang, x.hours - x.target, 0)}</span>}</td><td className="num">{x.nights}</td><td className="num">{x.weekends}</td><td className="num">{x.freeWeekends}/{p.weeks}</td><td className="num">{x.longestRun}</td>
                   <td className="num">{x.shortestRest === null ? '–' : `${num(x.shortestRest)} ${t.h}`}</td><td className="num">{x.loneDaysOff}</td><td className="num">{x.total ? fmtPct(lang, (x.preferred + x.neutral) / x.total) : '–'}</td>
-                  <td className="num">{x.wishes ? `${x.wishesMet}/${x.wishes}` : '–'}</td><td className="num">{x.rotationKept === null ? '–' : fmtPct(lang, x.rotationKept)}</td>{a.cost && <td className="num">{x.cost ? fmtEur(lang, x.cost) : '–'}</td>}</tr>
+                  <td className="num">{x.wishes ? `${x.wishesMet}/${x.wishes}` : '–'}</td><td className="num">{x.rotationKept === null ? '–' : fmtPct(lang, x.rotationKept)}</td></tr>
               ))}</tbody>
             </table>
           </div>
         </section>
 
-        {a.cost && (
-          <section className="full">
-            <h2>{t.chCost}</h2><p className="quiet">{t.costHint}</p>
-            <ul className="bars cost">{[a.cost.base, a.cost.evening, a.cost.night, a.cost.sunday].map((v, i) => (
-              <li key={i}><span className="bar-name">{t.costParts[i]}</span><span className="track" aria-hidden="true"><i className="fill-accent" style={{ width: `${(100 * v) / Math.max(1, a.cost!.base)}%` }} /></span><span className="num bar-value">{fmtEur(lang, v)}</span></li>
-            ))}</ul>
-          </section>
-        )}
       </div>
+      </More>
     </main>
   )
 }

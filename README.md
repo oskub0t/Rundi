@@ -1,17 +1,18 @@
 # Rundi
 
-Rundi plans shift rosters in the browser. You describe the shifts, the people and the rules, and it builds a roster that never breaks a rule: if a shift cannot be filled legally, it is left open and shown as open.
+Rundi makes shift schedules in the browser. You describe the shifts, and the people, and it builds a schedule that never breaks a rule: if a shift cannot be filled within the rules, it is left open and shown as open.
 
 Rundi suunnittelee työvuorolistat selaimessa. Käyttöliittymä on suomeksi ja englanniksi.
 
 ## What it does
 
-- **Shifts**: up to six shift types with their own times, breaks, daily staffing and required skills; exception days and Finnish public holidays.
-- **People**: weekly hours, skills, which shifts and weekdays suit them, absences, day-off wishes, and rotation (free, forward, backward, long stretches or a fixed cycle).
-- **Rules**: rest between shifts, weekly rest, consecutive days and nights, weekly hours. Defaults lean on the Finnish Working Hours Act (872/2019). Check them against your collective agreement before you publish a roster.
-- **Roster**: edit by mouse, touch or keyboard. A shift that does not fit says why. Manual edits are locked and survive replanning.
-- **Analytics**: coverage, hours against contract, fairness of nights and weekends, strain, cost, and who could step in on each day. The strain index is Rundi's own yardstick, not a medical or legal measure.
-- **Excel**: export the complete plan and import it later to continue, or to start the next period. A separate export for the team leaves out wishes, absence reasons and pay. On import, only roster cells edited in Excel are read; change other settings in Rundi.
+- **Setup in three steps**: which shifts, who works them, which weeks. The schedule is made straight after. A guided example shows the same on made-up data.
+- **Shifts**: up to six, each with its own times and the fewest and most people it takes. Daily numbers, breaks, required skills, exception days and holidays are optional.
+- **People**: employees or self-employed, weekly hours, time off, and the shifts and days that suit them. Detailed wishes and rotation are optional.
+- **Rules for employees**: rest between shifts, weekly rest, consecutive days and nights, weekly hours. Defaults lean on the Finnish Working Hours Act (872/2019). Check them against your collective agreement before you publish a schedule. They do not bind the self-employed, who are planned by their own availability and wanted hours.
+- **Schedule**: change any shift by touch, mouse or keyboard. A shift that does not fit says why. Shifts set by hand stay when the schedule is made again.
+- **Stats**: coverage, hours, fairness of nights and weekends, strain, and who could step in on each day. The strain index is Rundi's own yardstick, not a medical or legal measure.
+- **Excel**: one file to share, with names, shifts and total hours only, and one backup that can be opened in Rundi again. When a backup is opened, only shifts edited on the schedule sheet are read; change everything else in Rundi.
 
 ## Privacy
 

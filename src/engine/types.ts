@@ -15,8 +15,10 @@ export interface Shift {
   unpaidBreak: number
   /** palette slot 0..5 */
   color: number
-  /** people needed, Monday first */
+  /** fewest people, Monday first; 0 = the shift is not worked that day */
   need: number[]
+  /** most people */
+  max: number
   /** of those, how many must hold each skill */
   skills: Record<string, number>
 }
@@ -36,10 +38,10 @@ export interface Rotation {
 export interface Employee {
   id: string
   name: string
-  /** contract hours per week */
+  /** self-employed: working-time limits meant for employees do not bind them */
+  self: boolean
+  /** hours per week: contract, or for the self-employed what they want */
   hours: number
-  /** hourly pay, 0 = not used */
-  wage: number
   skills: string[]
   /** [weekday][shiftId]; missing = 0 */
   prefs: Record<string, Pref>[]
@@ -57,10 +59,6 @@ export interface Rules {
   extraHours: number
   maxWeekendsInRow: number
   holidays: 'normal' | 'sunday' | 'closed'
-  /** % supplements used in the cost estimate */
-  payEvening: number
-  payNight: number
-  paySunday: number
 }
 
 export type WeightKey = 'hours' | 'fairness' | 'prefs' | 'rotation' | 'rhythm'
@@ -78,6 +76,8 @@ export interface Project {
   weeks: number
   shifts: Shift[]
   skills: string[]
+  /** what newly added people are */
+  self: boolean
   employees: Employee[]
   exceptions: { date: ISODate; need: Record<string, number> }[]
   rules: Rules
@@ -91,6 +91,8 @@ export interface Project {
   carry: Record<string, Balance>
   generatedAt: string | null
   sample?: boolean
+  /** step of the first-time setup still open, absent once done */
+  setup?: number
 }
 
 export type IssueKind =

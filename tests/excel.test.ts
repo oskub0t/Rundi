@@ -24,12 +24,12 @@ it('hand edits on the roster sheet survive, unknown letters are reported', async
   expect(r.unknown).toEqual(['Q'])
 })
 it('team export leaks nothing private and is refused on import', async () => {
-  const p = planned(); p.employees[0].wage = 98765
+  const p = planned()
   const buf = await buildWorkbook(p, 'fi', false), wb = new Excel.Workbook()
   await wb.xlsx.load(buf)
   expect(wb.worksheets).toHaveLength(1)
   const all = JSON.stringify(wb.worksheets[0].getSheetValues())
-  for (const s of ['98765', 'Perhevapaa', 'Vuosiloma', 'Toivoo']) expect(all).not.toContain(s)
+  for (const s of ['Perhevapaa', 'Vuosiloma', 'Toivoo']) expect(all).not.toContain(s)
   await expect(readWorkbook(buf)).rejects.toMatchObject({ reason: 'bad' })
   await expect(readWorkbook(new ArrayBuffer(10))).rejects.toMatchObject({ reason: 'unreadable' })
 })

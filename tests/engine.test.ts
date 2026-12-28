@@ -58,6 +58,12 @@ describe('rules', () => {
     const { kinds } = manual({ 0: 'am' }, p => { p.history = { [p.employees[0].id]: { '2027-01-31': 'pm' } } })
     expect(kinds).toEqual(['rest'])
   })
+  it('leaves the self-employed free of working-time limits, but not of overlaps or their own no', () => {
+    const own = (p: Project) => { p.employees[0].self = true; p.rules.extraHours = 40 }
+    expect(manual({ 0: 'pm', 1: 'am', 2: 'am', 3: 'am', 4: 'am', 5: 'am', 6: 'am', 7: 'am', 8: 'am' }, own).kinds).toEqual([])
+    expect(manual({ 0: 'night', 1: 'am' }, p => { own(p); p.shifts[0].start = 300 }).kinds).toEqual(['rest'])
+    expect(manual({ 0: 'am' }, p => { own(p); p.employees[0].prefs[0].am = -2 }).kinds).toEqual(['cannot'])
+  })
   it('explains why someone cannot take a shift', () => {
     const { c } = manual({ 0: 'pm' })
     expect(whyNot(c, 0, toRow(c, 0), 1, 0)).toBe('rest')
@@ -70,7 +76,23 @@ describe('planner', () => {
   const a = analyse(s.p)
   it('never breaks a rule', () => expect(a.issues).toEqual([]))
   it('fills the sample list', () => { console.log('filled', a.filled, a.needed, 'it', s.iterations, a.fairness, a.prefScore); expect(a.filled / a.needed).toBeGreaterThan(0.97) })
-  it('never overfills', () => a.daily.forEach(d => d.have.forEach((h, i) => expect(h).toBeLessThanOrEqual(d.need[i]))))
+  it('never goes over the most people a shift can take', () => { a.daily.forEach(d => d.have.forEach((h, i) => expect(h).toBeLessThanOrEqual(d.max[i]))); expect(a.over).toEqual([]) })
+  it('goes up to the most when people are short of hours', () => {
+    const p = newProject('x'); p.weeks = 2
+    p.shifts = p.shifts.slice(0, 1); p.shifts[0].need = [1, 1, 1, 1, 1, 0, 0]
+    p.employees = [1, 2, 3, 4].map(i => ({ ...newEmployee('P' + i), hours: 40 }))
+    for (const max of [1, 2, 3]) {
+      p.shifts[0].max = max
+      const q = analyse(solve(p, 300).p)
+      expect(q.daily.map(d => d.have[0])).toEqual([...Array(5).fill(max), 0, 0, ...Array(5).fill(max), 0, 0])
+    }
+  })
+  it('reports a shift that was overfilled by hand', () => {
+    const p = newProject('x'); p.shifts[2].max = 1
+    p.employees = [newEmployee('A'), newEmployee('B')]
+    p.assignments = Object.fromEntries(p.employees.map(e => [e.id, { [p.start]: 'night' }]))
+    expect(analyse(p).over).toEqual([{ date: p.start, shiftId: 'night', extra: 1 }])
+  })
   it('keeps locks, even ones that break rules', () => {
     const p = sampleProject('fi'), e = p.employees[0], d = p.start
     p.assignments = { [e.id]: { [d]: 'night' } }; p.locks = [`${e.id}|${d}`, `${p.employees[1].id}|${d}`]
@@ -102,6 +124,10 @@ describe('planner', () => {
 
 describe('normalize', () => {
   it('round-trips', () => { const p = sampleProject('en'); expect(normalize(JSON.parse(JSON.stringify(p)))).toEqual(p) })
+  it('reads plans saved before there was an upper limit', () => {
+    const p = JSON.parse(JSON.stringify(sampleProject('en'))); p.shifts.forEach((x: { max?: number }) => delete x.max)
+    expect(normalize(p)!.shifts.map(x => x.max)).toEqual([3, 2, 1])
+  })
   it('rejects junk and cleans hostile values', () => {
     expect(normalize({})).toBeNull(); expect(normalize(null)).toBeNull(); expect(normalize([1])).toBeNull()
     const p = JSON.parse(JSON.stringify(sampleProject('en')))

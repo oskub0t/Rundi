@@ -98,25 +98,26 @@ export async function buildWorkbook(p: Project, lang: Lang, full: boolean): Prom
     const a = analyse(p), add = (n: string) => wb.addWorksheet(sheetName(n))
     const name = (id: string) => p.employees.find(e => e.id === id)?.name ?? ''
     const shift = (id: string) => p.shifts.find(s => s.id === id)?.name[lang] ?? t.off
-    table(add(t.nav.team), [t.name, t.perWeek, t.wage, t.skills, t.rotationTitle, t.pattern],
-      p.employees.map(e => [e.name, e.hours, e.wage || null, e.skills.join(', '), t.rot[e.rotation.mode],
+    table(add(t.nav.team), [t.name, t.perWeek, t.crewIs, t.skills, t.rotationTitle, t.pattern],
+      p.employees.map(e => [e.name, e.hours, e.self ? t.selfOne : t.staffOne, e.skills.join(', '), t.rot[e.rotation.mode],
         e.rotation.mode === 'pattern' ? e.rotation.pattern.map(x => p.shifts.find(s => s.id === x)?.letter[lang] ?? '-').join('') : null]))
     table(add(t.prefsTitle), [t.name, t.shiftTypes, ...t.weekdays],
       p.employees.flatMap(e => p.shifts.map(s => [e.name, s.name[lang], ...e.prefs.map(d => t.pref[String(d[s.id] ?? 0)])])))
     table(add(t.absTitle), [t.name, t.type, t.from, t.to],
       p.employees.flatMap(e => e.absences.map(x => [e.name, t.abs[x.type], new Date(`${x.from}T00:00:00Z`), new Date(`${x.to}T00:00:00Z`)])))
-    table(add(t.nav.shifts), [t.name, t.letter, t.startTime, `${t.duration} (${t.h})`, `${t.brk} (${t.min})`, ...t.weekdays, ...p.skills],
-      p.shifts.map(s => [s.name[lang], s.letter[lang], clock(s.start), s.duration / 60, s.unpaidBreak, ...s.need, ...p.skills.map(k => s.skills[k] ?? 0)]))
+    table(add(t.nav.shifts), [t.name, t.letter, t.startTime, `${t.duration} (${t.h})`, `${t.brk} (${t.min})`, t.most, ...t.weekdays, ...p.skills],
+      p.shifts.map(s => [s.name[lang], s.letter[lang], clock(s.start), s.duration / 60, s.unpaidBreak, s.max, ...s.need, ...p.skills.map(k => s.skills[k] ?? 0)]))
     table(add(t.nav.rules), [t.nav.rules, ''], [
       ...Object.entries(t.rule).map(([k, v]) => [v[0], p.rules[k as 'minRest']]),
       [t.holTitle, t.hol[p.rules.holidays]],
       ...Object.entries(t.weight).map(([k, v]) => [v[0], t.levels[p.weights[k as 'hours']]]),
     ])
     const r1 = (n: number) => Math.round(n * 10) / 10
-    table(add(t.nav.analytics), [t.name, `${t.kpiHours}`, t.chHours, ...p.shifts.map(s => s.name[lang]), t.nightsCol, t.share, t.weekendsCol, t.share, t.col.pref, t.col.longest, t.col.shortest, t.col.free, t.col.strain, t.col.cost],
-      a.people.map(x => [x.name, r1(x.hours), r1(x.target), ...x.shifts, x.nights, r1(x.expNights), x.weekends, r1(x.expWeekends), x.total ? r1((100 * (x.preferred + x.neutral)) / x.total) : null, x.longestRun, x.shortestRest === null ? null : r1(x.shortestRest), x.freeWeekends, x.strain, r1(x.cost) || null]))
-    if (a.gaps.length || a.issues.length) table(add(t.gapsTitle), [t.date, t.type, ''], [
+    table(add(t.nav.analytics), [t.name, `${t.kpiHours}`, t.chHours, ...p.shifts.map(s => s.name[lang]), t.nightsCol, t.share, t.weekendsCol, t.share, t.col.pref, t.col.longest, t.col.shortest, t.col.free, t.col.strain],
+      a.people.map(x => [x.name, r1(x.hours), r1(x.target), ...x.shifts, x.nights, r1(x.expNights), x.weekends, r1(x.expWeekends), x.total ? r1((100 * (x.preferred + x.neutral)) / x.total) : null, x.longestRun, x.shortestRest === null ? null : r1(x.shortestRest), x.freeWeekends, x.strain]))
+    if (a.gaps.length || a.issues.length || a.over.length) table(add(t.gapsTitle), [t.date, t.type, ''], [
       ...a.gaps.map(g => [new Date(`${g.date}T00:00:00Z`), shift(g.shiftId), g.skill ? t.missingSkill(g.missing, g.skill) : t.missing(g.missing)]),
+      ...a.over.map(g => [new Date(`${g.date}T00:00:00Z`), shift(g.shiftId), t.tooMany(g.extra)]),
       ...a.issues.map(i => [new Date(`${i.date}T00:00:00Z`), t.issue[i.kind], name(i.employeeId)]),
     ])
     const ws = wb.addWorksheet(DATA, { state: 'veryHidden' })

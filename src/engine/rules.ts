@@ -28,6 +28,7 @@ export interface Ctx {
   rank: number[]
   dow: Int8Array
   need: Int16Array // [d*S+s]
+  max: Int16Array // [d*S+s], 0 where the shift is not worked
   blocked: Uint8Array[] // per employee [d*S+s]
   absent: Uint8Array[] // per employee [d]: 1 leave, 2 day-off wish
   pref: Int8Array[]
@@ -54,7 +55,8 @@ export const isNight = (s: Pick<Shift, 'start' | 'duration'>) => overlap(s.start
 export const paidHours = (s: Shift) => Math.max(0, s.duration - s.unpaidBreak) / 60
 export const prefOf = (e: Employee, wd: number, shiftId: string): Pref => e.prefs[wd]?.[shiftId] ?? 0
 
-export const needOn = (p: Project, day: number, s: Shift): number => {
+export const needOn = (p: Project, day: number, s: Shift): number => Math.min(s.max, wantedOn(p, day, s))
+const wantedOn = (p: Project, day: number, s: Shift): number => {
   const ex = p.exceptions.find(x => toDay(x.date) === day)
   if (ex && ex.need[s.id] !== undefined) return ex.need[s.id]
   if (holidayOn(day)) {
@@ -79,6 +81,7 @@ export function compile(p: Project): Ctx {
   const dow = new Int8Array(N).map((_, i) => weekday(day0 - HISTORY + i))
   const need = new Int16Array(days * S)
   for (let d = 0; d < days; d++) for (let s = 0; s < S; s++) need[d * S + s] = needOn(p, day0 + d, p.shifts[s])
+  const max = need.map((n, k) => (n ? p.shifts[k % S].max : 0))
 
   const locks = new Set(p.locks)
   const blocked: Uint8Array[] = [], absent: Uint8Array[] = [], pref: Int8Array[] = [], locked: Uint8Array[] = []
@@ -136,7 +139,7 @@ export function compile(p: Project): Ctx {
   const carry = (i: number) => p.carry[p.employees[i].id] ?? { hours: 0, nights: 0, weekends: 0 }
   const range = Array.from({ length: E }, (_, i) => i)
   return {
-    p, days, day0, N, S, start, end, paid, night, order, rank, dow, need, blocked, absent, pref, locked, contract, pattern,
+    p, days, day0, N, S, start, end, paid, night, order, rank, dow, need, max, blocked, absent, pref, locked, contract, pattern,
     target: range.map(i => Math.max(0, contract[i] - carry(i).hours)),
     // zero contract hours = on call: no period cap, only the weekly one
     capHours: range.map(i => p.employees[i].hours > 0 ? Math.max(contract[i], contract[i] - carry(i).hours) + p.rules.extraHours * p.weeks : Infinity),
@@ -170,7 +173,7 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
   const cyclic = !!c.pattern[e] && p.weights.rotation > 0
   const r = p.rules, w = cyclic ? { ...p.weights, rhythm: 0, fairness: 0, hours: p.weights.hours / 2 } : p.weights
   const B = c.blocked[e], A = c.absent[e], P = c.pref[e], pt = c.pattern[e]
-  const mode = p.employees[e].rotation.mode
+  const mode = p.employees[e].rotation.mode, self = p.employees[e].self
   let hard = 0, soft = 0
   const bad = (k: IssueKind, i: number, v: number) => { hard++; if (report) report(k, i, v) }
 
@@ -209,11 +212,19 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
         const k = d * S + s
         if (B[k]) bad(B[k] === 2 ? 'cannot' : 'absence', i, 0)
         if (A[d] === 2) soft += 25 * Math.max(1, w.prefs)
+        if (self) {
+          // no working-time limits for the self-employed; two shifts still cannot overlap,
+          // and short nights and long runs are avoided when there is a choice
+          if (gap < 0) bad('rest', i, gap / 60)
+          else if (gap < 11 * 60) soft += 40
+          if (run > 5) soft += 10
+        } else {
         if (gap < r.minRest * 60) bad('rest', i, gap / 60)
         if (run > r.maxConsecDays) bad('streak', i, run)
         if (nightRun > r.maxConsecNights) bad('nights', i, nightRun)
         if (nr > 0 && !(night[s] && nightRun > 1) && gap < r.nightRecovery * 60 && gap >= r.minRest * 60) bad('recovery', i, gap / 60)
         if (weekHours > r.maxWeekHours + 1e-9) bad('weekHours', i, weekHours)
+        }
 
         const v = P[k]
         if (v) soft += w.prefs * (v > 0 ? -4 : 12)
@@ -251,12 +262,12 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
       weekendRun = sat || sun ? weekendRun + 1 : 0
       if (i >= HISTORY) {
         if (sat !== sun) soft += w.rhythm * 6
-        if (r.maxWeekendsInRow && weekendRun > r.maxWeekendsInRow) bad('weekends', sun ? i : i - 1, weekendRun)
+        if (!self && r.maxWeekendsInRow && weekendRun > r.maxWeekendsInRow) bad('weekends', sun ? i : i - 1, weekendRun)
         // look ahead for the rest that follows the week's last shift
         let next = horizon
         for (let j = i + 1; j < N; j++) if (row[j] >= 0) { next = j * DAY + start[row[j]]; break }
         weekRest = Math.max(weekRest, restIn(lastEnd, next, wk))
-        if (weekRest < r.weeklyRest * 60) bad('weekRest', i, weekRest / 60)
+        if (!self && weekRest < r.weeklyRest * 60) bad('weekRest', i, weekRest / 60)
       }
     }
   }

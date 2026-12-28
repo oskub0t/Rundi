@@ -1,6 +1,6 @@
 import type { Gap, Issue, Project } from './types'
-import { compile, counts, findGaps, HISTORY, overlap, rowIssues, toRow, whyNot, type Ctx, type Reason } from './rules'
-import { fromDay, holidayOn, toDay } from './dates'
+import { compile, counts, findGaps, HISTORY, rowIssues, toRow, whyNot, type Ctx, type Reason } from './rules'
+import { fromDay, toDay } from './dates'
 
 export interface PersonStats {
   id: string; name: string
@@ -12,19 +12,19 @@ export interface PersonStats {
   longestRun: number; quickReturns: number; loneDaysOff: number; shortestRest: number | null
   rotationKept: number | null
   strain: number
-  cost: number
 }
 export interface Analytics {
   ctx: Ctx; rows: Int8Array[]
   needed: number; filled: number
   issues: Issue[]; gaps: Gap[]
+  /** shifts with more people than their upper limit */
+  over: { date: string; shiftId: string; extra: number }[]
   people: PersonStats[]
   /** [weekday][hour] average people at work and needed */
   onDuty: number[][]; wanted: number[][]
-  daily: { date: string; need: number[]; have: number[] }[]
+  daily: { date: string; need: number[]; max: number[]; have: number[] }[]
   prefScore: number | null
   fairness: { hours: number; nights: number; weekends: number; score: number }
-  cost: { base: number; evening: number; night: number; sunday: number; total: number } | null
   totalHours: number
 }
 
@@ -48,9 +48,11 @@ export function analyse(p: Project): Analytics {
     const range = [...Array(S).keys()]
     daily.push({
       date: fromDay(c.day0 + d),
-      need: range.map(s => c.need[d * S + s]), have: range.map(s => n[d * S + s]),
+      need: range.map(s => c.need[d * S + s]), max: range.map(s => c.max[d * S + s]), have: range.map(s => n[d * S + s]),
     })
   }
+
+  const over = daily.flatMap(x => x.have.flatMap((h, s) => (h > x.max[s] ? [{ date: x.date, shiftId: p.shifts[s].id, extra: h - x.max[s] }] : [])))
 
   const grid = () => Array.from({ length: 7 }, () => Array<number>(24).fill(0))
   const onDuty = grid(), wanted = grid()
@@ -64,11 +66,10 @@ export function analyse(p: Project): Analytics {
     }
   }
 
-  const money = { base: 0, evening: 0, night: 0, sunday: 0 }
   const people = p.employees.map((e, i): PersonStats => {
     const row = rows[i], shifts = Array<number>(S).fill(0)
     let hours = 0, nights = 0, weekends = 0, pref = 0, neutral = 0, avoided = 0, longest = 0, run = 0, quick = 0, lone = 0
-    let shortest: number | null = null, last = -1, lastI = -99, kept = 0, judged = 0, cost = 0, wishes = 0, wishesMet = 0, free = 0
+    let shortest: number | null = null, last = -1, lastI = -99, kept = 0, judged = 0, wishes = 0, wishesMet = 0, free = 0
     for (let k = 0; k < c.N; k++) {
       const s = row[k], d = k - HISTORY
       if (s >= 0) run = lastI === k - 1 ? run + 1 : 1
@@ -98,15 +99,6 @@ export function analyse(p: Project): Analytics {
             if (mode === 'forward' ? up || c.night[last] : mode === 'backward' ? !up || (c.night[s] && c.rank[last] === 0) : false) kept++
           } else if (mode === 'steady') { judged++; kept++ }
         }
-        const factor = c.paid[s] / (p.shifts[s].duration / 60)
-        const isSun = (x: number) => x % 7 === 6 || (p.rules.holidays !== 'normal' && !!holidayOn(c.day0 + x))
-        const sunMin = (isSun(d) ? Math.min(c.end[s], 1440) - c.start[s] : 0) + (isSun(d + 1) ? Math.max(0, c.end[s] - 1440) : 0)
-        const b = c.paid[s] * e.wage
-        const ev = (overlap(c.start[s], c.end[s] - c.start[s], 18 * 60, 23 * 60) / 60) * factor * e.wage * (p.rules.payEvening / 100)
-        const ni = (overlap(c.start[s], c.end[s] - c.start[s], 23 * 60, 6 * 60) / 60) * factor * e.wage * (p.rules.payNight / 100)
-        const su = (sunMin / 60) * factor * e.wage * (p.rules.paySunday / 100)
-        money.base += b; money.evening += ev; money.night += ni; money.sunday += su
-        cost += b + ev + ni + su
       }
       last = s; lastI = k
     }
@@ -120,7 +112,7 @@ export function analyse(p: Project): Analytics {
       id: e.id, name: e.name, hours, contract: c.contract[i], target: c.target[i], onCall: e.hours === 0, shifts, total,
       nights, expNights: c.expNights[i], weekends, expWeekends: c.expWeekends[i], freeWeekends: free,
       preferred: pref, neutral, avoided, wishes, wishesMet, longestRun: longest, quickReturns: quick, loneDaysOff: lone,
-      shortestRest: shortest, rotationKept: judged ? kept / judged : null, strain, cost,
+      shortestRest: shortest, rotationKept: judged ? kept / judged : null, strain,
     }
   })
 
@@ -134,12 +126,10 @@ export function analyse(p: Project): Analytics {
   const fn = scaled(staff.map(x => x.nights), staff.map(x => x.expNights))
   const fw = scaled(staff.map(x => x.weekends), staff.map(x => x.expWeekends))
   const good = people.reduce((a, x) => a + x.preferred + x.neutral, 0), all = people.reduce((a, x) => a + x.total, 0)
-  const total = money.base + money.evening + money.night + money.sunday
   return {
-    ctx: c, rows, needed, filled, issues, gaps: findGaps(c, rows), people, onDuty, wanted, daily,
+    ctx: c, rows, needed, filled, issues, over, gaps: findGaps(c, rows), people, onDuty, wanted, daily,
     prefScore: all ? good / all : null,
     fairness: { hours: fh, nights: fn, weekends: fw, score: Math.round((fh + fn + fw) / 3) },
-    cost: total ? { ...money, total } : null,
     totalHours: people.reduce((a, x) => a + x.hours, 0),
   }
 }

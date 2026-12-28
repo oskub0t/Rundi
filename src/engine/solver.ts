@@ -7,7 +7,9 @@ import type { Assignments, Project } from './types'
 import { compile, HARD, HISTORY, scanRow, toRow, patternAt, type Ctx } from './rules'
 import { fromDay } from './dates'
 
-const UNDER = 1000, UNDER_SQ = 150, OVER = 1500, SKILL = 500
+// Between the fewest and the most people a shift can take, extra hands cost next to nothing:
+// they are used when someone would otherwise fall short of their hours. Above the most: never.
+const UNDER = 1000, UNDER_SQ = 150, OVER = HARD, EXTRA = 3, SKILL = 500
 
 export interface Progress { t: number; filled: number; needed: number; cost: number }
 export interface SolveResult { assignments: Assignments; offsets: Record<string, number>; iterations: number; cost: number }
@@ -76,8 +78,9 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
   }
   const cellCost = (d: number, s: number): number => {
     if (s < 0) return 0
-    const need = c.need[d * S + s], diff = need - n[d * S + s]
-    let v = diff > 0 ? UNDER * diff + UNDER_SQ * diff * diff : OVER * -diff
+    const need = c.need[d * S + s], diff = need - n[d * S + s], over = n[d * S + s] - c.max[d * S + s]
+    let v = diff > 0 ? UNDER * diff + UNDER_SQ * diff * diff : EXTRA * diff * diff
+    if (over > 0) v += OVER * over
     for (const q of skills) if (q.s === s) v += SKILL * Math.max(0, Math.min(q.k, need) - q.n[d])
     return v
   }

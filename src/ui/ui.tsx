@@ -7,8 +7,8 @@ const PATHS = {
   left: 'm14.5 6-6 6 6 6', right: 'm9.5 6 6 6-6 6', down: 'm6 9.5 6 6 6-6', check: 'm5 12.5 4.5 4.5L19 7.5',
   minus: 'M6 12h12', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', sheet: 'M5 4h14v16H5zM5 9.5h14M5 14.5h14M10.5 9.5V20',
   theme: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', trash: 'M5 7h14M10 7V4.5h4V7M7 7l.8 13h8.4L17 7', alert: 'M12 4 2.8 20h18.4zM12 10v4.5M12 17.2v.3',
-  roster: 'M4 5h16v15H4zM4 10h16M9.3 10v10M14.6 10v10', team: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.4-4 2.8-6 6.5-6s6.1 2 6.5 6M16 4.5a3.3 3.3 0 0 1 0 6.3M18 14.5c2 .8 3.2 2.6 3.5 5.5',
-  shifts: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2', rules: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', analytics: 'M4 20h16M7 20v-7M12 20V5M17 20v-10',
+  menu: 'M4 7h16M4 12h16M4 17h16', roster: 'M4 5h16v15H4zM4 10h16M9.3 10v10M14.6 10v10', team: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.4-4 2.8-6 6.5-6s6.1 2 6.5 6M16 4.5a3.3 3.3 0 0 1 0 6.3M18 14.5c2 .8 3.2 2.6 3.5 5.5',
+  shifts: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2', settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', analytics: 'M4 20h16M7 20v-7M12 20V5M17 20v-10',
   next: 'M5 5v14M9.5 12H20M15.5 7.5 20 12l-4.5 4.5', copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
 }
 export type IconName = keyof typeof PATHS
@@ -42,6 +42,11 @@ export function NumberField({ value, onChange, min = 0, max = 999, step = 1, lab
     </div>
   )
 }
+
+/** Folded-away options: closed until asked for. */
+export const More = ({ title, children }: { title: string; children: ReactNode }) => (
+  <details className="more"><summary>{title}<Icon name="down" /></summary><div className="column">{children}</div></details>
+)
 
 export function Segmented<V extends string | number>({ value, options, onChange, label }: { value: V; options: readonly (readonly [V, ReactNode])[]; onChange: (v: V) => void; label: string }) {
   const name = useId()

@@ -6,26 +6,33 @@ export const uid = () => Math.random().toString(36).slice(2, 10)
 
 export const defaultRules: Rules = {
   minRest: 11, maxConsecDays: 5, maxConsecNights: 5, nightRecovery: 32, weeklyRest: 35, maxWeekHours: 48,
-  extraHours: 4, maxWeekendsInRow: 3, holidays: 'sunday', payEvening: 15, payNight: 30, paySunday: 100,
+  extraHours: 4, maxWeekendsInRow: 3, holidays: 'sunday',
 }
 export const defaultWeights: Weights = { hours: 2, fairness: 2, prefs: 2, rotation: 2, rhythm: 2 }
 
 export const defaultShifts = (): Shift[] => [
-  { id: 'am', name: { fi: 'Aamu', en: 'Morning' }, letter: { fi: 'A', en: 'M' }, start: 360, duration: 480, unpaidBreak: 0, color: 0, need: [3, 3, 3, 3, 3, 2, 2], skills: {} },
-  { id: 'pm', name: { fi: 'Ilta', en: 'Afternoon' }, letter: { fi: 'I', en: 'A' }, start: 840, duration: 480, unpaidBreak: 0, color: 1, need: [2, 2, 2, 2, 2, 2, 2], skills: {} },
-  { id: 'night', name: { fi: 'Yö', en: 'Night' }, letter: { fi: 'Y', en: 'N' }, start: 1320, duration: 480, unpaidBreak: 0, color: 2, need: [1, 1, 1, 1, 1, 1, 1], skills: {} },
+  { id: 'am', name: { fi: 'Aamu', en: 'Morning' }, letter: { fi: 'A', en: 'M' }, start: 360, duration: 480, unpaidBreak: 0, color: 0, need: [3, 3, 3, 3, 3, 2, 2], max: 4, skills: {} },
+  { id: 'pm', name: { fi: 'Ilta', en: 'Afternoon' }, letter: { fi: 'I', en: 'A' }, start: 840, duration: 480, unpaidBreak: 0, color: 1, need: [2, 2, 2, 2, 2, 2, 2], max: 3, skills: {} },
+  { id: 'night', name: { fi: 'Yö', en: 'Night' }, letter: { fi: 'Y', en: 'N' }, start: 1320, duration: 480, unpaidBreak: 0, color: 2, need: [1, 1, 1, 1, 1, 1, 1], max: 1, skills: {} },
 ]
 
-export const newEmployee = (name: string): Employee => ({
-  id: uid(), name, hours: 38, wage: 0, skills: [], prefs: Array.from({ length: 7 }, () => ({})),
+export const newEmployee = (name: string, self = false): Employee => ({
+  id: uid(), name, self, hours: 38, skills: [], prefs: Array.from({ length: 7 }, () => ({})),
   rotation: { mode: 'free', pattern: [], offset: null }, absences: [],
 })
 
 export const newProject = (name: string): Project => ({
   version: 1, id: uid(), name, start: addDays(mondayOf(todayISO()), 14), weeks: 6,
-  shifts: defaultShifts(), skills: [], employees: [], exceptions: [], rules: { ...defaultRules }, weights: { ...defaultWeights },
+  shifts: defaultShifts(), skills: [], self: false, employees: [], exceptions: [], rules: { ...defaultRules }, weights: { ...defaultWeights },
   assignments: {}, locks: [], history: {}, carry: {}, generatedAt: null,
 })
+
+/** A first draft for the setup steps: the same few people every day, for the user to correct. */
+export const draftProject = (name: string): Project => {
+  const p = newProject(name)
+  p.shifts.forEach(s => { const n = s.id === 'night' ? 1 : 2; s.need = Array(7).fill(n); s.max = n + 1 })
+  return { ...p, weeks: 4, setup: 0 }
+}
 
 /** Preset cycles; built from whichever shifts exist, earliest first. */
 export const patternPresets = (shifts: Shift[]): { key: string; pattern: string[] }[] => {
@@ -40,26 +47,27 @@ export const patternPresets = (shifts: Shift[]): { key: string; pattern: string[
 
 export function sampleProject(lang: 'fi' | 'en'): Project {
   const p = newProject(lang === 'fi' ? 'Esimerkkiosasto' : 'Sample ward')
+  p.id = 'sample' // one example at a time: opening it again starts it over
   p.sample = true
   const lead = lang === 'fi' ? 'Vuorovastaava' : 'Shift lead'
   p.skills = [lead]
   p.shifts[0].skills = { [lead]: 1 }
   p.shifts[1].skills = { [lead]: 1 }
-  const make = (name: string, hours: number, f: Partial<Employee> = {}) => { const e = { ...newEmployee(name), hours, wage: 17, ...f }; p.employees.push(e); return e }
+  const make = (name: string, hours: number, f: Partial<Employee> = {}) => { const e = { ...newEmployee(name), hours, ...f }; p.employees.push(e); return e }
   const all = (sid: string, v: Pref, days = [0, 1, 2, 3, 4, 5, 6]) => (e: Employee) => days.forEach(d => (e.prefs[d][sid] = v))
   const abs = (type: AbsenceType, a: number, b: number): Absence => ({ id: uid(), type, from: addDays(p.start, a), to: addDays(p.start, b) })
   const rot = (mode: RotationMode): Rotation => ({ mode, pattern: [], offset: null })
   const L = [lead]
 
-  all('night', -2)(make('Aino Korhonen', 38, { skills: L, wage: 20 }))
+  all('night', -2)(make('Aino Korhonen', 38, { skills: L }))
   make('Eero Mäkelä', 38, { rotation: rot('forward'), absences: [abs('annual', 14, 27)] })
-  const h = make('Helmi Nieminen', 30, { skills: L, wage: 20 }); all('pm', -1)(h); all('night', -2)(h)
+  const h = make('Helmi Nieminen', 30, { skills: L }); all('pm', -1)(h); all('night', -2)(h)
   all('night', 1)(make('Ilmari Laine', 38, { rotation: rot('steady') }))
   make('Kerttu Heikkinen', 34, { rotation: { mode: 'pattern', pattern: patternPresets(p.shifts)[1].pattern, offset: null } })
-  make('Leevi Koskinen', 38, { skills: L, wage: 19, rotation: rot('forward') })
+  make('Leevi Koskinen', 38, { skills: L, rotation: rot('forward') })
   const m = make('Maija Järvinen', 20); all('night', -2)(m); m.prefs[2] = { am: -2, pm: -2, night: -2 }
   make('Oiva Lehtonen', 34, { rotation: { mode: 'pattern', pattern: patternPresets(p.shifts)[1].pattern, offset: null } })
-  all('pm', 1)(make('Saara Hämäläinen', 38, { skills: L, wage: 19, absences: [abs('wish', 5, 6)] }))
+  all('pm', 1)(make('Saara Hämäläinen', 38, { skills: L, absences: [abs('wish', 5, 6)] }))
   make('Toivo Rantanen', 38, { absences: [abs('parental', 21, 41)] })
   const v = make('Venla Salonen', 30, { skills: L }); all('am', -1, [0, 1, 2, 3, 4])(v)
   make('Väinö Turunen', 0, { rotation: rot('free') })
@@ -73,10 +81,10 @@ export const cycleHours = (shifts: Shift[], pattern: string[]) =>
 /** Average people-hours needed vs. available per week, before any planning. */
 export function capacity(p: Project) {
   const c = compile(p)
-  let need = 0
-  for (let d = 0; d < c.days; d++) for (let s = 0; s < c.S; s++) need += c.need[d * c.S + s] * c.paid[s]
+  let need = 0, most = 0
+  for (let d = 0; d < c.days; d++) for (let s = 0; s < c.S; s++) { need += c.need[d * c.S + s] * c.paid[s]; most += c.max[d * c.S + s] * c.paid[s] }
   const have = c.contract.reduce((a, b) => a + b, 0)
-  return { need: need / p.weeks, have: have / p.weeks, slots: c.need.reduce((a, b) => a + b, 0) }
+  return { need: need / p.weeks, most: most / p.weeks, have: have / p.weeks, slots: c.need.reduce((a, b) => a + b, 0) }
 }
 
 /** Start the next list: same team and settings, history and balances carried over. */
@@ -105,7 +113,7 @@ export function nextPeriod(p: Project): Project {
   })
   return {
     ...p, id: uid(), start: end, assignments: {}, locks: [], history, carry, generatedAt: null, sample: p.sample,
-    exceptions: p.exceptions.filter(x => x.date >= end),
+    exceptions: p.exceptions.filter(x => x.date >= end), setup: undefined,
     employees: p.employees.map(e => ({
       ...e, absences: e.absences.filter(a => a.to >= end),
       rotation: e.rotation.mode === 'pattern' && e.rotation.offset !== null && e.rotation.pattern.length
@@ -140,11 +148,14 @@ export function normalize(raw: unknown): Project | null {
     const sk: Record<string, number> = {}
     for (const k of skills) { const n = num(obj(s.skills)[k], 0, 99, 0); if (n) sk[k] = Math.round(n) }
     const l = both(s.letter, String(i + 1))
+    const need = Array.from({ length: 7 }, (_, d) => Math.round(num(arr(s.need)[d], 0, 99, 0)))
+    // plans saved before there was an upper limit staffed exactly to need
+    const max = Math.round(num(s.max, 1, 99, Math.max(1, ...need)))
     return [{
       id, name: both(s.name, `${i + 1}`), letter: { fi: l.fi.slice(0, 2), en: l.en.slice(0, 2) },
       start: Math.round(num(s.start, 0, 1439, 360)), duration: Math.round(num(s.duration, 60, 1440, 480)),
       unpaidBreak: Math.round(num(s.unpaidBreak, 0, 180, 0)), color: Math.round(num(s.color, 0, 5, i)),
-      need: Array.from({ length: 7 }, (_, d) => Math.round(num(arr(s.need)[d], 0, 99, 0))), skills: sk,
+      need: need.map(n => Math.min(n, max)), max, skills: sk,
     }]
   })
   const ids = new Set(shifts.map(s => s.id))
@@ -154,7 +165,7 @@ export function normalize(raw: unknown): Project | null {
     const r = obj(e.rotation)
     const mode = ROT.includes(r.mode as RotationMode) ? (r.mode as RotationMode) : 'free'
     return [{
-      id, name: str(e.name, 80) || '?', hours: num(e.hours, 0, 60, 38), wage: num(e.wage, 0, 1000, 0),
+      id, name: str(e.name, 80) || '?', self: e.self === true, hours: num(e.hours, 0, 60, 38),
       skills: arr(e.skills).filter((s): s is string => typeof s === 'string' && skills.includes(s)),
       prefs: Array.from({ length: 7 }, (_, d) => Object.fromEntries(
         Object.entries(obj(arr(e.prefs)[d])).filter(([k, v]) => ids.has(k) && [1, 0, -1, -2].includes(v as number))) as Record<string, Pref>),
@@ -173,7 +184,7 @@ export function normalize(raw: unknown): Project | null {
   const R = obj(o.rules), d = defaultRules
   const W = obj(o.weights)
   return {
-    ...base, id: safeId(o.id) || uid(), start: mondayOf(o.start), weeks: Math.round(num(o.weeks, 1, 12, 6)), skills, shifts, employees,
+    ...base, id: safeId(o.id) || uid(), start: mondayOf(o.start), weeks: Math.round(num(o.weeks, 1, 12, 6)), skills, shifts, self: o.self === true, employees,
     exceptions: arr(o.exceptions).slice(0, 400).map(obj).flatMap(x => isISO(x.date)
       ? [{ date: x.date, need: Object.fromEntries(Object.entries(obj(x.need)).filter(([k]) => ids.has(k)).map(([k, v]) => [k, Math.round(num(v, 0, 99, 0))])) }] : []),
     rules: {
@@ -182,7 +193,6 @@ export function normalize(raw: unknown): Project | null {
       weeklyRest: num(R.weeklyRest, 0, 72, d.weeklyRest), maxWeekHours: num(R.maxWeekHours, 8, 100, d.maxWeekHours),
       extraHours: num(R.extraHours, 0, 40, d.extraHours), maxWeekendsInRow: num(R.maxWeekendsInRow, 0, 12, d.maxWeekendsInRow),
       holidays: R.holidays === 'normal' || R.holidays === 'closed' ? R.holidays : 'sunday',
-      payEvening: num(R.payEvening, 0, 300, d.payEvening), payNight: num(R.payNight, 0, 300, d.payNight), paySunday: num(R.paySunday, 0, 300, d.paySunday),
     },
     weights: Object.fromEntries((Object.keys(defaultWeights) as WeightKey[]).map(k => [k, Math.round(num(W[k], 0, 3, defaultWeights[k]))])) as Weights,
     assignments: table(o.assignments), history: table(o.history),
@@ -190,7 +200,8 @@ export function normalize(raw: unknown): Project | null {
     carry: Object.fromEntries(Object.entries(obj(o.carry)).filter(([k]) => people.has(k)).map(([k, b]) =>
       [k, { hours: num(obj(b).hours, -200, 200, 0), nights: num(obj(b).nights, -50, 50, 0), weekends: num(obj(b).weekends, -50, 50, 0) }])),
     generatedAt: typeof o.generatedAt === 'string' && !Number.isNaN(Date.parse(o.generatedAt)) ? o.generatedAt : null,
-    sample: o.sample === true || undefined,
+    ...(o.sample === true ? { sample: true } : {}),
+    ...(typeof o.setup === 'number' ? { setup: Math.round(num(o.setup, 0, 2, 0)) } : {}),
   }
 }
 
