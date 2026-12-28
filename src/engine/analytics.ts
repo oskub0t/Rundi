@@ -23,6 +23,8 @@ export interface Analytics {
   /** [weekday][hour] average people at work and needed */
   onDuty: number[][]; wanted: number[][]
   daily: { date: string; need: number[]; max: number[]; have: number[] }[]
+  /** planned hours as a share of the hours at the most people per shift, 0–1; null where nothing is open */
+  utilization: { total: number | null; byDay: (number | null)[]; byShift: (number | null)[]; cells: (number | null)[][] }
   prefScore: number | null
   fairness: { hours: number; nights: number; weekends: number; score: number }
   totalHours: number
@@ -64,6 +66,19 @@ export function analyse(p: Project): Analytics {
       onDuty[wd][h % 24] += part * n[d * S + s]
       wanted[wd][h % 24] += part * c.need[d * S + s]
     }
+  }
+
+  const used = Array.from({ length: S }, () => Array<number>(7).fill(0)), full = Array.from({ length: S }, () => Array<number>(7).fill(0))
+  for (let d = 0; d < c.days; d++) for (let s = 0; s < S; s++) {
+    const k = d * S + s
+    if (c.max[k]) { used[s][d % 7] += n[k] * c.paid[s]; full[s][d % 7] += c.max[k] * c.paid[s] }
+  }
+  const sum = (x: number[]) => x.reduce((a, b) => a + b, 0), ratio = (u: number, f: number) => (f ? u / f : null)
+  const utilization: Analytics['utilization'] = {
+    total: ratio(sum(used.flat()), sum(full.flat())),
+    byDay: [0, 1, 2, 3, 4, 5, 6].map(d => ratio(sum(used.map(x => x[d])), sum(full.map(x => x[d])))),
+    byShift: used.map((x, s) => ratio(sum(x), sum(full[s]))),
+    cells: used.map((x, s) => x.map((u, d) => ratio(u, full[s][d]))),
   }
 
   const people = p.employees.map((e, i): PersonStats => {
@@ -127,7 +142,7 @@ export function analyse(p: Project): Analytics {
   const fw = scaled(staff.map(x => x.weekends), staff.map(x => x.expWeekends))
   const good = people.reduce((a, x) => a + x.preferred + x.neutral, 0), all = people.reduce((a, x) => a + x.total, 0)
   return {
-    ctx: c, rows, needed, filled, issues, over, gaps: findGaps(c, rows), people, onDuty, wanted, daily,
+    ctx: c, rows, needed, filled, issues, over, gaps: findGaps(c, rows), people, onDuty, wanted, daily, utilization,
     prefScore: all ? good / all : null,
     fairness: { hours: fh, nights: fn, weekends: fw, score: Math.round((fh + fn + fw) / 3) },
     totalHours: people.reduce((a, x) => a + x.hours, 0),

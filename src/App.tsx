@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { analyse } from './engine/analytics'
 import { defaultShifts, draftProject, nextPeriod, sampleProject } from './engine/model'
-import { dict, fmtRange, type T } from './i18n'
+import { words, fmtRange, type T } from './i18n'
 import { addDays } from './engine/dates'
 import type { Lang, Project } from './engine/types'
 import { getState, open, openById, removeCurrent, setLang, setTheme, update, useStore, type Theme } from './store'
@@ -19,7 +19,7 @@ type Page = (typeof PAGES)[number]
 const hash = (): Page => { const h = location.hash.slice(1); return PAGES.find(x => x === h) ?? 'roster' }
 
 export function App() {
-  const s = useStore(), { project: p, lang } = s, t = dict[lang]
+  const s = useStore(), { project: p, lang } = s, t = words(lang, p?.open)
   setCloseLabel(t.close)
   const [page, setPage] = useState<Page>(hash)
   const [menu, setMenu] = useState(false)

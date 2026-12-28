@@ -8,7 +8,7 @@ import type { Lang, Project } from './engine/types'
 import { analyse } from './engine/analytics'
 import { daysOf, normalize } from './engine/model'
 import { holidayOn, isISO, isoWeek, toDay, weekday } from './engine/dates'
-import { clock, dict, fmtRange } from './i18n'
+import { clock, words, fmtRange } from './i18n'
 
 const DATA = 'rundi', CHUNK = 30000, HEAD = 5, FIRST = 4 // roster: row 5 is the date row, column D the first day
 const FILL = ['FFFBE3A6', 'FFF6C3D3', 'FFC5C8F4', 'FFB3E4DA', 'FFF9CDB4', 'FFDAD2EC']
@@ -23,7 +23,7 @@ const sheetName = (s: string) => s.replace(/[*?:\\/[\]]/g, ' ').slice(0, 31)
 const col = (n: number): string => (n > 26 ? col(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
 
 function rosterSheet(wb: Workbook, p: Project, lang: Lang, full: boolean) {
-  const t = dict[lang], days = daysOf(p), a = analyse(p)
+  const t = words(lang, p.open), days = daysOf(p), a = analyse(p)
   const ws = wb.addWorksheet(sheetName(t.nav.roster), {
     views: [{ state: 'frozen', xSplit: 3, ySplit: HEAD }],
     pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: `3:${HEAD}` },
@@ -91,13 +91,11 @@ const table = (ws: Worksheet, head: string[], rows: (string | number | Date | nu
 }
 
 export async function buildWorkbook(p: Project, lang: Lang, full: boolean): Promise<ArrayBuffer> {
-  const Excel = await lib(), wb = new Excel.Workbook(), t = dict[lang]
+  const Excel = await lib(), wb = new Excel.Workbook(), t = words(lang, p.open)
   wb.creator = 'Rundi'
   rosterSheet(wb, p, lang, full)
   if (full) {
-    const a = analyse(p), add = (n: string) => wb.addWorksheet(sheetName(n))
-    const name = (id: string) => p.employees.find(e => e.id === id)?.name ?? ''
-    const shift = (id: string) => p.shifts.find(s => s.id === id)?.name[lang] ?? t.off
+    const add = (n: string) => wb.addWorksheet(sheetName(n))
     table(add(t.nav.team), [t.name, t.perWeek, t.crewIs, t.skills, t.rotationTitle, t.pattern],
       p.employees.map(e => [e.name, e.hours, e.self ? t.selfOne : t.staffOne, e.skills.join(', '), t.rot[e.rotation.mode],
         e.rotation.mode === 'pattern' ? e.rotation.pattern.map(x => p.shifts.find(s => s.id === x)?.letter[lang] ?? '-').join('') : null]))
@@ -111,14 +109,6 @@ export async function buildWorkbook(p: Project, lang: Lang, full: boolean): Prom
       ...Object.entries(t.rule).map(([k, v]) => [v[0], p.rules[k as 'minRest']]),
       [t.holTitle, t.hol[p.rules.holidays]],
       ...Object.entries(t.weight).map(([k, v]) => [v[0], t.levels[p.weights[k as 'hours']]]),
-    ])
-    const r1 = (n: number) => Math.round(n * 10) / 10
-    table(add(t.nav.analytics), [t.name, `${t.kpiHours}`, t.chHours, ...p.shifts.map(s => s.name[lang]), t.nightsCol, t.share, t.weekendsCol, t.share, t.col.pref, t.col.longest, t.col.shortest, t.col.free, t.col.strain],
-      a.people.map(x => [x.name, r1(x.hours), r1(x.target), ...x.shifts, x.nights, r1(x.expNights), x.weekends, r1(x.expWeekends), x.total ? r1((100 * (x.preferred + x.neutral)) / x.total) : null, x.longestRun, x.shortestRest === null ? null : r1(x.shortestRest), x.freeWeekends, x.strain]))
-    if (a.gaps.length || a.issues.length || a.over.length) table(add(t.gapsTitle), [t.date, t.type, ''], [
-      ...a.gaps.map(g => [new Date(`${g.date}T00:00:00Z`), shift(g.shiftId), g.skill ? t.missingSkill(g.missing, g.skill) : t.missing(g.missing)]),
-      ...a.over.map(g => [new Date(`${g.date}T00:00:00Z`), shift(g.shiftId), t.tooMany(g.extra)]),
-      ...a.issues.map(i => [new Date(`${i.date}T00:00:00Z`), t.issue[i.kind], name(i.employeeId)]),
     ])
     const ws = wb.addWorksheet(DATA, { state: 'veryHidden' })
     const json = JSON.stringify({ lang, project: p })

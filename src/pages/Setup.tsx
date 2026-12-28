@@ -3,7 +3,7 @@ import type { Lang, Project } from '../engine/types'
 import type { T } from '../i18n'
 import { removeCurrent, update } from '../store'
 import { Dialog, Icon, NumberField, Segmented } from '../ui/ui'
-import { AddPeople, AddShift, Crew, Enough, PeriodFields, ShiftFields, TimeOffList } from './parts'
+import { AddPeople, AddShift, Crew, Kind, SuitsLine, Enough, PeriodFields, ShiftFields, TimeOffList } from './parts'
 
 /** Three questions, one screen each. Everything else has a sensible default and lives in Settings. */
 export function Setup({ p, step, t, lang, onDone }: { p: Project; step: number; t: T; lang: Lang; onDone: () => void }) {
@@ -20,15 +20,16 @@ export function Setup({ p, step, t, lang, onDone }: { p: Project; step: number; 
 
       {step === 0 && (
         <>
+          <Kind p={p} t={t} />
           <ul className="cards">{p.shifts.map(s => <li key={s.id} className="card"><ShiftFields s={s} p={p} t={t} lang={lang} /></li>)}</ul>
           <AddShift p={p} t={t} />
-          <div className="ask"><p><b>{t.weekends}</b></p><Segmented label={t.weekends} value={weekend ? 1 : 0} options={[[1, t.yes], [0, t.no]] as const}
-            onChange={v => update(d => { for (const s of d.shifts) { const n = Math.max(...s.need, 1); s.need[5] = s.need[6] = v ? n : 0 } })} /></div>
+          {!p.open && <div className="ask"><p><b>{t.weekends}</b></p><Segmented label={t.weekends} value={weekend ? 1 : 0} options={[[1, t.yes], [0, t.no]] as const}
+            onChange={v => update(d => { for (const s of d.shifts) { const n = Math.max(...s.need, 1); s.need[5] = s.need[6] = v ? n : 0 } })} /></div>}
         </>
       )}
       {step === 1 && (
         <>
-          <Crew p={p} t={t} />
+          {!p.open && <Crew p={p} t={t} />}
           <AddPeople p={p} t={t} />
           {p.employees.length > 0 && (
             <>
@@ -36,7 +37,8 @@ export function Setup({ p, step, t, lang, onDone }: { p: Project; step: number; 
                 {p.employees.map(e => (
                   <li key={e.id}><span className="crew-name">{e.name}</span>
                     <NumberField hideLabel label={`${e.name}, ${t.hoursWeek}`} unit={t.perWeek} max={60} step={0.5} value={e.hours} onChange={n => update(d => { d.employees.find(x => x.id === e.id)!.hours = n }, `h${e.id}`)} />
-                    <button type="button" className="ghost square" aria-label={`${t.remove}: ${e.name}`} onClick={() => update(d => { d.employees = d.employees.filter(x => x.id !== e.id) })}><Icon name="close" /></button></li>
+                    <button type="button" className="ghost square" aria-label={`${t.remove}: ${e.name}`} onClick={() => update(d => { d.employees = d.employees.filter(x => x.id !== e.id) })}><Icon name="close" /></button>
+                    <SuitsLine e={e} p={p} t={t} lang={lang} /></li>
                 ))}
               </ul>
               <Enough p={p} t={t} lang={lang} />

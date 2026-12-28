@@ -6,8 +6,11 @@ const fi = {
   // first steps
   hello: 'Kuka on töissä ja milloin?', helloBody: 'Kerro vuorot ja ihmiset. Rundi tekee työvuorolistan.', getStarted: 'Tee oma lista', seeDemo: 'Katso esimerkki', haveFile: 'Minulla on jo Rundin Excel-tiedosto',
   stepOf: (a: number, b: number) => `Vaihe ${a}/${b}`, back: 'Takaisin', next: 'Jatka', make: 'Tee lista',
-  setup: [['Mitkä vuorot teillä on?', 'Poista turhat ja korjaa ajat. Kerro myös, montako ihmistä vuorossa on vähintään ja enintään.'], ['Ketkä tekevät vuoroja?', 'Lisää nimet. Voit liittää monta kerralla.'], ['Mille viikoille lista tehdään?', 'Lisää myös lomat ja muut poissaolot, jotka ovat jo tiedossa.']] as [string, string][],
+  setup: [['Mitkä vuorot teillä on?', 'Poista turhat ja korjaa ajat. Kerro myös, montako ihmistä vuorossa on vähintään ja enintään.'], ['Ketkä tekevät vuoroja?', 'Lisää nimet ja kerro, mikä kullekin sopii. Voit liittää monta nimeä kerralla.'], ['Mille viikoille lista tehdään?', 'Lisää myös lomat ja muut poissaolot, jotka ovat jo tiedossa.']] as [string, string][],
   quitAsk: 'Hylätäänkö keskeneräinen lista?', quit: 'Hylkää', keepGoing: 'Jatka tekemistä',
+  kind: 'Mitä suunnittelet?', kindShifts: 'Työvuoroja', kindOpen: 'Ajanvarausta', kindHint: { shifts: 'Ihmiset tekevät vuoroja, esimerkiksi aamu, ilta ja yö.', open: 'Jokaisella on omat asiakkaat, esimerkiksi parturi, jalkahoitaja tai lääkäri.' }, openDays: 'Auki',
+  suits: 'Mikä sopii?', change: 'Muuta', allSuits: 'Kaikki käy', notSuits: (x: string) => `Ei käy: ${x}`, hasWishes: 'toiveita', done: 'Valmis',
+  util: 'Käyttöaste', utilHint: 'Suunnitellut tunnit prosentteina siitä, että jokaisessa vuorossa olisi enimmäismäärä ihmisiä.', allDays: 'Kaikki',
   weekends: 'Tehdäänkö vuoroja viikonloppuisin?', yes: 'Kyllä', no: 'Ei',
   timeFrom: 'Alkaa', timeTo: 'Päättyy', least: 'Vähintään', most: 'Enintään', leastLong: 'Ihmisiä vähintään', mostLong: 'Ihmisiä enintään', nextDayMark: 'seuraavana päivänä',
   nameHint: 'Nimi', hoursWeek: 'Tuntia viikossa', firstWeek: 'Ensimmäinen viikko', howLong: 'Montako viikkoa?',
@@ -138,8 +141,11 @@ const en: Dict = {
   nav: { roster: 'Schedule', team: 'People', settings: 'Settings', analytics: 'Stats', shifts: 'Shifts', rules: 'Rules' },
   hello: 'Who works, and when?', helloBody: 'Tell Rundi your shifts and people. It makes the schedule.', getStarted: 'Make my schedule', seeDemo: 'Show me an example', haveFile: 'I already have a Rundi Excel file',
   stepOf: (a, b) => `Step ${a} of ${b}`, back: 'Back', next: 'Continue', make: 'Make the schedule',
-  setup: [['Which shifts do you have?', 'Remove the ones you don’t need and fix the times. Then say how few and how many people each shift takes.'], ['Who works them?', 'Add the names. You can paste many at once.'], ['Which weeks is this for?', 'Add any holidays and other time off you already know about.']],
+  setup: [['Which shifts do you have?', 'Remove the ones you don’t need and fix the times. Then say how few and how many people each shift takes.'], ['Who works them?', 'Add the names and set what suits each person. You can paste many names at once.'], ['Which weeks is this for?', 'Add any holidays and other time off you already know about.']],
   quitAsk: 'Discard this unfinished schedule?', quit: 'Discard', keepGoing: 'Keep going',
+  kind: 'What are you planning?', kindShifts: 'Work shifts', kindOpen: 'Appointments', kindHint: { shifts: 'People work shifts, such as morning, afternoon and night.', open: 'Each person has their own clients, like a barber, podiatrist or doctor.' }, openDays: 'Open',
+  suits: 'What suits?', change: 'Change', allSuits: 'Anything suits', notSuits: x => `Not: ${x}`, hasWishes: 'has wishes', done: 'Done',
+  util: 'Utilization', utilHint: 'Planned hours as a percentage of having the most people on every shift.', allDays: 'All',
   weekends: 'Do people work on weekends?', yes: 'Yes', no: 'No',
   timeFrom: 'From', timeTo: 'To', least: 'At least', most: 'At most', leastLong: 'People at least', mostLong: 'People at most', nextDayMark: 'the next day',
   nameHint: 'Name', hoursWeek: 'Hours a week', firstWeek: 'First week', howLong: 'How many weeks?',
@@ -257,7 +263,46 @@ const en: Dict = {
   busy: 'Already working',
 }
 
-export const dict: Record<Lang, Dict> = { fi, en }
+/** The same app for a barber, podiatrist or doctor's office: people hold their own appointments during opening hours. */
+const openWords: Record<Lang, Partial<Dict>> = {
+  fi: {
+    nav: { ...fi.nav, shifts: 'Aukiolot' },
+    setup: [['Milloin ajanvaraus on auki?', 'Kerro aukioloajat ja montako ihmistä voi olla paikalla.'], ['Ketkä ottavat asiakkaita?', 'Lisää nimet ja kerro kunkin päivät. Voit liittää monta nimeä kerralla.'], fi.setup[2]],
+    short: (need, n) => `Aukioloon tarvitaan noin ${need} t viikossa. Lisää vielä noin ${n} ${n === 1 ? 'henkilö' : 'henkilöä'}, tai osa ajoista jää ilman tekijää.`,
+    tooMuch: h => `Toivottuja tunteja on ${h} t viikossa enemmän kuin aukiolo antaa. Kaikki eivät saa kaikkia toivomiaan tunteja.`,
+    onCallSelf: 'Nolla tarkoittaa, että Rundi merkitsee hänet paikalle vain, kun muut eivät riitä.',
+    tapHint: 'Napauta ruutua vaihtaaksesi, onko henkilö paikalla. Napauta päivää nähdäksesi, ketkä ovat paikalla.',
+    overTitle: 'Liikaa ihmisiä paikalla', full: 'Paikalla on jo enimmäismäärä',
+    canDo: 'Ajat, jotka sopivat', perDayHint: 'Nolla tarkoittaa, että silloin on kiinni.', sameLetter: 'Toisella ajalla on sama kirjain. Valitse eri kirjain.',
+    allFilled: 'Joka ajalle on tekijä', openShifts: n => (n === 1 ? '1 aika ilman tekijää' : `${n} aikaa ilman tekijää`), noNeed: 'Aukioloaikoja ei ole vielä asetettu', filledOf: (a, b) => `${a}/${b} paikkaa täytetty.`,
+    planning: 'Sovitellaan kalentereita', gapsTitle: 'Ajat ilman tekijää', canTake: 'Voi tulla paikalle', nobody: 'Kukaan ei pääse paikalle.', assign: 'Merkitse paikalle',
+    exportTeamHint: 'Vain se, kuka on paikalla milloin. Ei toiveita eikä poissaolojen syitä. Turvallinen jakaa.',
+    prefsTitle: 'Viikonpäivät ja ajat', prefsHint: 'Napauta ruutua vaihtaaksesi. Päivän tai ajan nimi muuttaa koko rivin.',
+    shiftTypes: 'Aukioloajat', addShift: 'Lisää aukioloaika', removeShift: 'Poista aukioloaika', maxSix: 'Aukioloaikoja voi olla enintään kuusi.',
+    kpiFilled: 'Ajoista täynnä', kpiPref: 'Ajoista toiveiden mukaisia', kpiHours: 'Tunteja paikalla', chMix: 'Aikojen jakauma', weekendsCol: 'Viikonloppupäivät',
+    utilHint: 'Tunnit paikalla prosentteina siitä, että jokaisena aukioloaikana olisi enimmäismäärä ihmisiä.',
+  },
+  en: {
+    nav: { ...en.nav, shifts: 'Opening hours' },
+    setup: [['When is booking open?', 'Give the opening hours and how many people can be in.'], ['Who sees clients?', 'Add the names and set each person’s days. You can paste many names at once.'], en.setup[2]],
+    short: (need, n) => `Opening hours need about ${need} h a week. Add about ${n} more ${n === 1 ? 'person' : 'people'}, or some hours will have nobody in.`,
+    tooMuch: h => `People want ${h} h a week more than the opening hours allow. Not everyone will get all the hours they want.`,
+    onCallSelf: 'Zero means Rundi puts them in only when the others are not enough.',
+    tapHint: 'Tap a tile to change whether someone is in. Tap a day to see who is in.',
+    overTitle: 'Too many people in', full: 'The most people are already in',
+    canDo: 'Hours that suit', perDayHint: 'Zero means closed.', sameLetter: 'Another opening uses this letter. Pick a different one.',
+    allFilled: 'Someone is in for every opening', openShifts: n => (n === 1 ? '1 opening with nobody' : `${n} openings short of people`), noNeed: 'No opening hours yet', filledOf: (a, b) => `${a} of ${b} places filled.`,
+    planning: 'Fitting calendars together', gapsTitle: 'Openings short of people', canTake: 'Can come in', nobody: 'Nobody can come in.', assign: 'Put in',
+    exportTeamHint: 'Only who is in and when. No wishes or reasons for absence. Safe to share.',
+    prefsTitle: 'Weekdays and hours', prefsHint: 'Tap a cell to change it. A day or opening name changes its whole line.',
+    shiftTypes: 'Opening hours', addShift: 'Add opening hours', removeShift: 'Remove opening hours', maxSix: 'Six is the most you can have.',
+    kpiFilled: 'Openings filled', kpiPref: 'Openings in line with wishes', kpiHours: 'Hours in', chMix: 'Mix of opening hours', weekendsCol: 'Weekend days',
+    utilHint: 'Hours in as a percentage of having the most people in at every opening.',
+  },
+}
+const plain: Record<Lang, Dict> = { fi, en }
+const forOpen: Record<Lang, Dict> = { fi: { ...fi, ...openWords.fi }, en: { ...en, ...openWords.en } }
+export const words = (lang: Lang, open = false): Dict => (open ? forOpen : plain)[lang]
 export type T = Dict
 export const locale = (l: Lang) => (l === 'fi' ? 'fi-FI' : 'en-GB')
 export const reasonText = (t: T, k: IssueKind | 'busy') => (k === 'busy' ? t.busy : t.issue[k])

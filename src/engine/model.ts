@@ -23,13 +23,17 @@ export const newEmployee = (name: string, self = false): Employee => ({
 
 export const newProject = (name: string): Project => ({
   version: 1, id: uid(), name, start: addDays(mondayOf(todayISO()), 14), weeks: 6,
-  shifts: defaultShifts(), skills: [], self: false, employees: [], exceptions: [], rules: { ...defaultRules }, weights: { ...defaultWeights },
+  shifts: defaultShifts(), skills: [], open: false, self: false, employees: [], exceptions: [], rules: { ...defaultRules }, weights: { ...defaultWeights },
   assignments: {}, locks: [], history: {}, carry: {}, generatedAt: null,
 })
 
 /** A first draft for the setup steps: the same few people every day, for the user to correct. */
-export const draftProject = (name: string): Project => {
+export const draftProject = (name: string, open = false): Project => {
   const p = newProject(name)
+  if (open) return {
+    ...p, weeks: 4, setup: 0, open, self: true,
+    shifts: [{ id: 'open', name: { fi: 'Päivä', en: 'Day' }, letter: { fi: 'P', en: 'D' }, start: 540, duration: 480, unpaidBreak: 0, color: 3, need: [1, 1, 1, 1, 1, 0, 0], max: 2, skills: {} }],
+  }
   p.shifts.forEach(s => { const n = s.id === 'night' ? 1 : 2; s.need = Array(7).fill(n); s.max = n + 1 })
   return { ...p, weeks: 4, setup: 0 }
 }
@@ -184,7 +188,7 @@ export function normalize(raw: unknown): Project | null {
   const R = obj(o.rules), d = defaultRules
   const W = obj(o.weights)
   return {
-    ...base, id: safeId(o.id) || uid(), start: mondayOf(o.start), weeks: Math.round(num(o.weeks, 1, 12, 6)), skills, shifts, self: o.self === true, employees,
+    ...base, id: safeId(o.id) || uid(), start: mondayOf(o.start), weeks: Math.round(num(o.weeks, 1, 12, 6)), skills, shifts, open: o.open === true, self: o.self === true, employees,
     exceptions: arr(o.exceptions).slice(0, 400).map(obj).flatMap(x => isISO(x.date)
       ? [{ date: x.date, need: Object.fromEntries(Object.entries(obj(x.need)).filter(([k]) => ids.has(k)).map(([k, v]) => [k, Math.round(num(v, 0, 99, 0))])) }] : []),
     rules: {

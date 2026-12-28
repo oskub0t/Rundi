@@ -76,6 +76,8 @@ export interface Project {
   weeks: number
   shifts: Shift[]
   skills: string[]
+  /** opening hours of people with their own appointments, instead of work shifts; changes the wording and the starting point */
+  open: boolean
   /** what newly added people are */
   self: boolean
   employees: Employee[]

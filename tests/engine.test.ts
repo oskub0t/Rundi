@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSolver } from '../src/engine/solver'
-import { newEmployee, newProject, nextPeriod, normalize, sampleProject, patternPresets } from '../src/engine/model'
+import { draftProject, newEmployee, newProject, nextPeriod, normalize, sampleProject, patternPresets } from '../src/engine/model'
 import { analyse, candidates } from '../src/engine/analytics'
 import { compile, isNight, rowIssues, toRow, whyNot } from '../src/engine/rules'
 import { addDays, holidayOn, isoWeek, mondayOf, toDay } from '../src/engine/dates'
@@ -119,6 +119,29 @@ describe('planner', () => {
     const q = analyse(solve(p, 1500).p)
     expect(q.filled).toBe(q.needed)
     q.people.forEach(x => expect(x.rotationKept!).toBeGreaterThan(0.95))
+  })
+})
+
+describe('utilization', () => {
+  it('compares planned hours with the most people on every open shift', () => {
+    const p = newProject('x'); p.weeks = 1; p.shifts = p.shifts.slice(0, 2)
+    p.shifts[0].need = [1, 1, 0, 0, 0, 0, 0]; p.shifts[0].max = 2; p.shifts[1].need = [1, 0, 0, 0, 0, 0, 0]; p.shifts[1].max = 4; p.shifts[1].duration = 240
+    p.employees = [newEmployee('A'), newEmployee('B')]
+    const [x, y] = p.employees.map(e => e.id), tue = addDays(p.start, 1)
+    p.assignments = { [x]: { [p.start]: 'am', [tue]: 'am' }, [y]: { [p.start]: 'pm' } }
+    const u = analyse(p).utilization // 16 + 4 of 32 + 16 hours
+    expect(u.total).toBeCloseTo(20 / 48); expect(u.byShift).toEqual([0.5, 0.25]); expect(u.cells[1][1]).toBeNull(); expect(u.byDay[1]).toBe(0.5); expect(u.byDay[2]).toBeNull()
+  })
+})
+describe('opening hours', () => {
+  it('fills the wanted hours up to the most people, on open days and suitable days only', () => {
+    const p = draftProject('x', true)
+    p.employees = ['A', 'B', 'C'].map(n => ({ ...newEmployee(n, p.self), hours: 24 }))
+    p.employees[0].prefs[0].open = -2
+    const q = solve(p, 500).p, a = analyse(q)
+    expect(a.issues).toEqual([]); expect(a.over).toEqual([]); expect(a.gaps).toEqual([])
+    expect(a.utilization.byDay.slice(5)).toEqual([null, null]); expect(a.utilization.total!).toBeGreaterThan(0.85)
+    for (let w = 0; w < 4; w++) expect(q.assignments[p.employees[0].id][addDays(p.start, w * 7)]).toBeUndefined()
   })
 })
 

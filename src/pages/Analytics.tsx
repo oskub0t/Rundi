@@ -25,6 +25,7 @@ export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lan
   const sorted = [...people].sort(key[sort])
   const kpis: [string, string, string?, boolean?][] = [
     [fmtPct(lang, a.needed ? a.filled / a.needed : 1), t.kpiFilled, `${a.filled}/${a.needed}`],
+    [a.utilization.total === null ? '–' : fmtPct(lang, a.utilization.total), t.util],
     [num(a.issues.length, 0), t.kpiIssues, undefined, a.issues.length > 0],
     [a.prefScore === null ? '–' : fmtPct(lang, a.prefScore), t.kpiPref],
     [num(a.fairness.score, 0), t.kpiFair, t.kpiFairHint],
@@ -38,6 +39,10 @@ export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lan
       <dl className="kpis">{kpis.map(([v, l, tip, bad]) => <div key={l} data-tip={tip} tabIndex={tip ? 0 : undefined}><dt>{l}</dt><dd className={`num ${bad ? 'bad' : ''}`}>{v}</dd></div>)}</dl>
 
       <div className="charts">
+        <section className="full">
+          <h2>{t.util}</h2><p className="quiet">{t.utilHint}</p>
+          <Utilization p={p} a={a} t={t} lang={lang} />
+        </section>
         <section>
           <h2>{t.chHours}</h2><p className="quiet">{t.chHoursHint}</p>
           <ul className="bars">{people.map(x => (
@@ -61,10 +66,10 @@ export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lan
           ))}</ul>
         </section>
 
-        <section>
+        {people.some(x => x.nights || x.weekends) && <section>
           <h2>{t.chFair}</h2><p className="quiet">{t.chFairHint}</p>
           <Diverging people={people.filter(x => !x.onCall)} t={t} lang={lang} />
-        </section>
+        </section>}
 
       </div>
       <More title={t.moreStats}>
@@ -121,8 +126,25 @@ export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lan
   )
 }
 
+function Utilization({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lang }) {
+  const u = a.utilization
+  const cell = (v: number | null, key: number | string, label: string) => (
+    <td key={key} className={`num ${v === null ? 'na' : ''}`} style={{ '--v': `${Math.min(100, (v ?? 0) * 100) / 2.2}%` } as CSSProperties} data-tip={v === null ? undefined : `${label}: ${fmtPct(lang, v)}`}>{v === null ? '' : Math.round(v * 100)}</td>
+  )
+  return (
+    <table className="util">
+      <thead><tr><td />{t.weekdays.map(w => <th key={w} scope="col">{w}</th>)}<th scope="col">{t.allDays}</th></tr></thead>
+      <tbody>
+        {p.shifts.map((s, i) => <tr key={s.id}><th scope="row"><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span><span className="pref-name">{s.name[lang]}</span></th>
+          {u.cells[i].map((v, d) => cell(v, d, `${s.name[lang]}, ${t.weekdaysLong[d]}`))}{cell(u.byShift[i], 'all', s.name[lang])}</tr>)}
+        {p.shifts.length > 1 && <tr><th scope="row">{t.allDays}</th>{u.byDay.map((v, d) => cell(v, d, t.weekdaysLong[d]))}{cell(u.total, 'all', t.util)}</tr>}
+      </tbody>
+    </table>
+  )
+}
+
 function Diverging({ people, t, lang }: { people: PersonStats[]; t: T; lang: Lang }) {
-  const cols = [[t.nightsCol, (x: PersonStats) => [x.nights, x.expNights]], [t.weekendsCol, (x: PersonStats) => [x.weekends, x.expWeekends]]] as const
+  const cols = ([[t.nightsCol, (x: PersonStats) => [x.nights, x.expNights]], [t.weekendsCol, (x: PersonStats) => [x.weekends, x.expWeekends]]] as const).filter(([, f]) => people.some(x => f(x).some(n => n > 0)))
   const max = Math.max(1, ...people.flatMap(x => cols.map(([, f]) => { const [h, w] = f(x); return Math.abs(h - w) })))
   return (
     <table className="diverging">

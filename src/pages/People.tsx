@@ -1,13 +1,10 @@
-import { useState, type ReactNode } from 'react'
-import type { Employee, Lang, Pref, Project, RotationMode } from '../engine/types'
+import { useState } from 'react'
+import type { Employee, Lang, Project, RotationMode } from '../engine/types'
 import { cycleHours, patternPresets, uid } from '../engine/model'
 import { fmtNum, fmtRange, type T } from '../i18n'
 import { update } from '../store'
 import { Icon, More, NumberField, Segmented } from '../ui/ui'
-import { AddPeople, TimeOffList } from './parts'
-
-const NEXT: Record<string, Pref> = { '0': 1, '1': -1, '-1': -2, '-2': 0 }
-const MARK: Record<string, string> = { '1': '+', '0': '', '-1': '−', '-2': '×' }
+import { AddPeople, editPerson, Suits, TimeOffList, Wishes, type Edit } from './parts'
 
 export function People({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
   const wide = matchMedia('(min-width: 48.01rem)').matches
@@ -36,35 +33,8 @@ export function People({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
   )
 }
 
-/** Turning a whole shift or weekday off and on, on top of the finer per-cell wishes. */
-function Suits({ e, p, t, lang, edit }: { e: Employee; p: Project; t: T; lang: Lang; edit: Edit }) {
-  const ids = p.shifts.map(s => s.id), days = [0, 1, 2, 3, 4, 5, 6]
-  const no = (d: number, s: string) => e.prefs[d][s] === -2
-  const shiftOff = new Set(ids.filter(s => days.every(d => no(d, s)))), dayOff = new Set(days.filter(d => ids.every(s => no(d, s))))
-  const flip = (cells: [number, string][], on: boolean, keep: (d: number, s: string) => boolean) => edit(x => cells.forEach(([d, s]) => {
-    if (!on) x.prefs[d][s] = -2; else if (!keep(d, s) && x.prefs[d][s] === -2) delete x.prefs[d][s]
-  }))
-  const chip = (key: string | number, text: ReactNode, on: boolean, last: boolean, toggle: () => void) => (
-    <label key={key} className="chip"><input type="checkbox" checked={on} disabled={on && last} onChange={toggle} /><span>{text}</span></label>
-  )
-  return (
-    <>
-      <fieldset className="checks"><legend>{t.canDo}</legend>{p.shifts.map(s => chip(s.id, s.name[lang], !shiftOff.has(s.id), ids.length - shiftOff.size === 1,
-        () => flip(days.map(d => [d, s.id]), shiftOff.has(s.id), d => dayOff.has(d))))}</fieldset>
-      <fieldset className="checks days"><legend>{t.canDays}</legend>{days.map(d => chip(d, <><span aria-hidden="true">{t.weekdays[d]}</span><span className="visually-hidden">{t.weekdaysLong[d]}</span></>, !dayOff.has(d), 7 - dayOff.size === 1,
-        () => flip(ids.map(s => [d, s]), dayOff.has(d), (_, s) => shiftOff.has(s))))}</fieldset>
-    </>
-  )
-}
-
 function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; t: T; lang: Lang; onBack: () => void; onSelect: (id: string | null) => void }) {
-  const edit = (fn: (x: Employee) => void, tag = '') => update(d => { const x = d.employees.find(q => q.id === e.id); if (x) fn(x) }, tag && `${tag}:${e.id}`)
-  const pref = (d: number, sid: string): Pref => e.prefs[d][sid] ?? 0
-  const cycle = (cells: [number, string][]) => {
-    const v = NEXT[String(pref(...cells[0]))]
-    edit(x => cells.forEach(([d, s]) => { if (v) x.prefs[d][s] = v; else delete x.prefs[d][s] }))
-  }
-  const week = [0, 1, 2, 3, 4, 5, 6]
+  const edit = editPerson(e.id)
   return (
     <div className="editor">
       <button type="button" className="ghost narrow-only" onClick={onBack}><Icon name="left" />{t.teamTitle}</button>
@@ -80,19 +50,7 @@ function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; 
 
       <div className="folds">
       <More title={t.wishesTitle}>
-        <p className="quiet">{t.prefsHint}</p>
-        <table className="prefs">
-          <thead><tr><td />{week.map(d => <th key={d} scope="col"><button type="button" aria-label={t.weekdaysLong[d]} onClick={() => cycle(p.shifts.map(s => [d, s.id]))}>{t.weekdays[d]}</button></th>)}</tr></thead>
-          <tbody>
-            {p.shifts.map(s => (
-              <tr key={s.id}>
-                <th scope="row"><button type="button" onClick={() => cycle(week.map(d => [d, s.id]))}><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span><span className="pref-name">{s.name[lang]}</span></button></th>
-                {week.map(d => { const v = pref(d, s.id); return <td key={d}><button type="button" className={`pref p${v}`} aria-label={`${t.weekdaysLong[d]}, ${s.name[lang]}: ${t.pref[v]}`} onClick={() => cycle([[d, s.id]])}>{MARK[v]}</button></td> })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <ul className="legend">{[1, 0, -1, -2].map(v => <li key={v}><span className={`pref p${v}`} aria-hidden="true">{MARK[v]}</span>{t.pref[v]}</li>)}</ul>
+        <Wishes e={e} p={p} t={t} lang={lang} edit={edit} />
       </More>
       <More title={t.rotationTitle}><Rotation e={e} p={p} t={t} lang={lang} edit={edit} /></More>
       {p.skills.length > 0 && <More title={t.skills}><div className="checks">{p.skills.map(s => (
@@ -120,8 +78,6 @@ function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; 
     </div>
   )
 }
-
-type Edit = (fn: (x: Employee) => void, tag?: string) => void
 
 function Rotation({ e, p, t, lang, edit }: { e: Employee; p: Project; t: T; lang: Lang; edit: Edit }) {
   const r = e.rotation, presets = patternPresets(p.shifts), ids = ['', ...p.shifts.map(s => s.id)]

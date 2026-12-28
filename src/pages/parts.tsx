@@ -1,11 +1,11 @@
 /** Pieces shared by the first-time setup and the everyday pages, so both look and work the same. */
-import { useState } from 'react'
-import type { AbsenceType, Employee, Lang, Project, Shift } from '../engine/types'
-import { ABSENCES, capacity, newEmployee, normalize, uid } from '../engine/model'
+import { useState, type ReactNode } from 'react'
+import type { AbsenceType, Employee, Lang, Pref, Project, Shift } from '../engine/types'
+import { ABSENCES, capacity, draftProject, newEmployee, normalize, uid } from '../engine/model'
 import { addDays, isoWeek, mondayOf, todayISO } from '../engine/dates'
 import { clock, fmtDate, fmtNum, fmtRange, type T } from '../i18n'
 import { update } from '../store'
-import { Dialog, Icon, NumberField, Segmented } from '../ui/ui'
+import { Dialog, Icon, More, NumberField, Segmented } from '../ui/ui'
 
 type P = { p: Project; t: T; lang: Lang }
 export const editShift = (id: string, fn: (s: Shift) => void, tag = '') => update(d => { const s = d.shifts.find(x => x.id === id); if (s) fn(s) }, tag && `${tag}:${id}`)
@@ -36,6 +36,9 @@ export function ShiftFields({ s, p, t, lang }: P & { s: Shift }) {
         <input aria-label={t.name} name={`n-${s.id}`} autoComplete="off" maxLength={40} value={s.name[lang]} onChange={e => editShift(s.id, x => { x.name[lang] = e.target.value }, 'name')} />
         <button type="button" className="ghost square" disabled={p.shifts.length < 2} aria-label={`${t.removeShift}: ${s.name[lang]}`} onClick={() => update(d => { d.shifts = d.shifts.filter(x => x.id !== s.id); Object.assign(d, normalize(d)) })}><Icon name="trash" /></button>
       </div>
+      {p.open && <fieldset className="checks days"><legend>{t.openDays}</legend>{t.weekdays.map((wd, d) => (
+        <label key={d} className="chip"><input type="checkbox" checked={s.need[d] > 0} disabled={s.need[d] > 0 && open.length === 1} onChange={() => editShift(s.id, x => { x.need[d] = x.need[d] ? 0 : Math.max(1, least) })} /><span><span aria-hidden="true">{wd}</span><span className="visually-hidden">{t.weekdaysLong[d]}</span></span></label>
+      ))}</fieldset>}
       <div className="pair">
         <TimeSelect label={t.timeFrom} value={s.start} onChange={m => times(m, end % 1440)} />
         <TimeSelect label={t.timeTo} note={end > 1440 ? t.nextDayMark : undefined} value={end} onChange={m => times(s.start, m)} />
@@ -54,9 +57,12 @@ export function AddShift({ p, t }: { p: Project; t: T }) {
   return p.shifts.length >= 6 ? <p className="quiet">{t.maxSix}</p> : (
     <button type="button" className="btn wide" onClick={() => update(d => {
       const used = new Set(d.shifts.map(s => s.color)), color = [0, 1, 2, 3, 4, 5].find(c => !used.has(c)) ?? 0
-      const free = (l: Lang) => [...(l === 'fi' ? 'VPKLXZ' : 'DEPLXZ')].find(q => !d.shifts.some(s => s.letter[l] === q)) ?? '?'
+      const free = (l: Lang) => [...(l === 'en' ? 'DEPLXZ' : d.open ? 'IPKLXZ' : 'VPKLXZ')].find(q => !d.shifts.some(s => s.letter[l] === q)) ?? '?'
       const like = d.shifts[0]?.need.map(n => (n ? 1 : 0)) ?? Array(7).fill(1)
-      d.shifts.push({ id: `s${uid()}`, name: { fi: 'Välivuoro', en: 'Day shift' }, letter: { fi: free('fi'), en: free('en') }, start: 600, duration: 480, unpaidBreak: 0, color, need: like, max: 2, skills: {} })
+      const id = `s${uid()}`
+      // someone who is off a whole weekday stays off it
+      d.employees.forEach(e => e.prefs.forEach(day => { if (d.shifts.every(q => day[q.id] === -2)) day[id] = -2 }))
+      d.shifts.push({ id, name: d.open ? { fi: 'Ilta', en: 'Evening' } : { fi: 'Välivuoro', en: 'Day shift' }, letter: { fi: free('fi'), en: free('en') }, start: d.open ? 1020 : 600, duration: d.open ? 180 : 480, unpaidBreak: 0, color, need: like, max: 2, skills: {} })
     })}><Icon name="plus" />{t.addShift}</button>
   )
 }
@@ -88,6 +94,93 @@ export function AddPeople({ p, t, onAdded }: { p: Project; t: T; onAdded?: (e: E
         onPaste={e => { const raw = e.clipboardData.getData('text'); if (/\n/.test(raw.trim())) { e.preventDefault(); add(raw) } }} />
       <button type="submit" className="btn primary" disabled={!text.trim()}>{t.add}</button>
     </form>
+  )
+}
+
+export type Edit = (fn: (x: Employee) => void, tag?: string) => void
+export const editPerson = (id: string): Edit => (fn, tag = '') => update(d => { const x = d.employees.find(q => q.id === id); if (x) fn(x) }, tag && `${tag}:${id}`)
+
+const NEXT: Record<string, Pref> = { '0': 1, '1': -1, '-1': -2, '-2': 0 }
+const MARK: Record<string, string> = { '1': '+', '0': '', '-1': '−', '-2': '×' }
+
+/** Turning a whole shift or weekday off and on, on top of the finer per-cell wishes. */
+export function Suits({ e, p, t, lang, edit }: { e: Employee; p: Project; t: T; lang: Lang; edit: Edit }) {
+  const ids = p.shifts.map(s => s.id), days = [0, 1, 2, 3, 4, 5, 6]
+  const no = (d: number, s: string) => e.prefs[d][s] === -2
+  const shiftOff = new Set(ids.filter(s => days.every(d => no(d, s)))), dayOff = new Set(days.filter(d => ids.every(s => no(d, s))))
+  const flip = (cells: [number, string][], on: boolean, keep: (d: number, s: string) => boolean) => edit(x => cells.forEach(([d, s]) => {
+    if (!on) x.prefs[d][s] = -2; else if (!keep(d, s) && x.prefs[d][s] === -2) delete x.prefs[d][s]
+  }))
+  const chip = (key: string | number, text: ReactNode, on: boolean, last: boolean, toggle: () => void) => (
+    <label key={key} className="chip"><input type="checkbox" checked={on} disabled={on && last} onChange={toggle} /><span>{text}</span></label>
+  )
+  // a day when nothing is open is not worth asking about
+  const shown = days.filter(d => p.shifts.some(s => s.need[d] > 0)), left = shown.filter(d => !dayOff.has(d)).length
+  return (
+    <>
+      {ids.length > 1 && <fieldset className="checks"><legend>{t.canDo}</legend>{p.shifts.map(s => chip(s.id, s.name[lang], !shiftOff.has(s.id), ids.length - shiftOff.size === 1,
+        () => flip(days.map(d => [d, s.id]), shiftOff.has(s.id), d => dayOff.has(d))))}</fieldset>}
+      <fieldset className="checks days"><legend>{t.canDays}</legend>{shown.map(d => chip(d, <><span aria-hidden="true">{t.weekdays[d]}</span><span className="visually-hidden">{t.weekdaysLong[d]}</span></>, !dayOff.has(d), left === 1,
+        () => flip(ids.map(s => [d, s]), dayOff.has(d), (_, s) => shiftOff.has(s))))}</fieldset>
+    </>
+  )
+}
+
+export function Wishes({ e, p, t, lang, edit }: { e: Employee; p: Project; t: T; lang: Lang; edit: Edit }) {
+  const pref = (d: number, sid: string): Pref => e.prefs[d][sid] ?? 0
+  const cycle = (cells: [number, string][]) => {
+    const v = NEXT[String(pref(...cells[0]))]
+    edit(x => cells.forEach(([d, s]) => { if (v) x.prefs[d][s] = v; else delete x.prefs[d][s] }))
+  }
+  const week = [0, 1, 2, 3, 4, 5, 6]
+  return (
+    <>
+      <p className="quiet">{t.prefsHint}</p>
+      <table className="prefs">
+        <thead><tr><td />{week.map(d => <th key={d} scope="col"><button type="button" aria-label={t.weekdaysLong[d]} onClick={() => cycle(p.shifts.map(s => [d, s.id]))}>{t.weekdays[d]}</button></th>)}</tr></thead>
+        <tbody>
+          {p.shifts.map(s => (
+            <tr key={s.id}>
+              <th scope="row"><button type="button" onClick={() => cycle(week.map(d => [d, s.id]))}><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span><span className="pref-name">{s.name[lang]}</span></button></th>
+              {week.map(d => { const v = pref(d, s.id); return <td key={d}><button type="button" className={`pref p${v}`} aria-label={`${t.weekdaysLong[d]}, ${s.name[lang]}: ${t.pref[v]}`} onClick={() => cycle([[d, s.id]])}>{MARK[v]}</button></td> })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <ul className="legend">{[1, 0, -1, -2].map(v => <li key={v}><span className={`pref p${v}`} aria-hidden="true">{MARK[v]}</span>{t.pref[v]}</li>)}</ul>
+    </>
+  )
+}
+
+/** One line about a person's availability that opens the choices. */
+export function SuitsLine({ e, p, t, lang }: P & { e: Employee }) {
+  const [open, setOpen] = useState(false), days = [0, 1, 2, 3, 4, 5, 6]
+  const no = (d: number, s: Shift) => e.prefs[d][s.id] === -2
+  const offShifts = p.shifts.filter(s => days.every(d => no(d, s))), offDays = days.filter(d => p.shifts.some(s => s.need[d] > 0) && p.shifts.every(s => no(d, s)))
+  const finer = days.some(d => p.shifts.some(s => { const v = e.prefs[d][s.id] ?? 0; return v === 1 || v === -1 || (v === -2 && !offShifts.includes(s) && !p.shifts.every(q => no(d, q))) }))
+  const off = [...offShifts.map(s => s.name[lang]), ...offDays.map(d => t.weekdays[d])]
+  const parts = [off.length ? t.notSuits(off.join(', ')) : '', finer ? t.hasWishes : ''].filter(Boolean)
+  return (
+    <>
+      <button type="button" className="suits" aria-label={`${e.name}: ${t.suits} ${parts.join(', ') || t.allSuits}`} onClick={() => setOpen(true)}><span className="suits-now">{parts.join(', ') || t.allSuits}</span><span className="suits-edit">{t.change}</span></button>
+      {open && <Dialog title={e.name} onClose={() => setOpen(false)}>
+        <Suits e={e} p={p} t={t} lang={lang} edit={editPerson(e.id)} />
+        <More title={t.wishesTitle}><Wishes e={e} p={p} t={t} lang={lang} edit={editPerson(e.id)} /></More>
+        <div className="dialog-actions"><button type="button" className="btn primary" onClick={() => setOpen(false)}>{t.done}</button></div>
+      </Dialog>}
+    </>
+  )
+}
+
+/** Shifts or appointments. Switching starts the hours over, so it is only asked in the setup. */
+export function Kind({ p, t }: { p: Project; t: T }) {
+  return (
+    <div className="ask"><p><b>{t.kind}</b></p>
+      <Segmented label={t.kind} value={p.open ? 1 : 0} options={[[0, t.kindShifts], [1, t.kindOpen]] as const} onChange={v => update(d => {
+        const { shifts, open, self } = draftProject(d.name, !!v)
+        Object.assign(d, { shifts, open, self }); d.employees.forEach(e => { e.self = self; e.prefs = e.prefs.map(() => ({})) })
+      })} />
+      <p className="quiet small">{p.open ? t.kindHint.open : t.kindHint.shifts}</p></div>
   )
 }
 
