@@ -4,7 +4,7 @@ import { cycleHours, patternPresets, uid } from '../engine/model'
 import { fmtNum, fmtRange, type T } from '../i18n'
 import { update } from '../store'
 import { Icon, More, NumberField, Segmented } from '../ui/ui'
-import { AddPeople, editPerson, Palette, TimeOffList, Week, type Brush, type Edit } from './parts'
+import { AddPeople, editPerson, TimeOffList, Week, type Edit } from './parts'
 
 export function People({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
   const wide = matchMedia('(min-width: 48.01rem)').matches
@@ -34,7 +34,7 @@ export function People({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
 }
 
 function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; t: T; lang: Lang; onBack: () => void; onSelect: (id: string | null) => void }) {
-  const edit = editPerson(e.id), [brush, setBrush] = useState<Brush>(-2)
+  const edit = editPerson(e.id)
   return (
     <div className="editor">
       <button type="button" className="ghost narrow-only" onClick={onBack}><Icon name="left" />{t.teamTitle}</button>
@@ -49,7 +49,7 @@ function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; 
       </section>
 
       <section><h2>{t.timeOff}</h2><TimeOffList p={p} t={t} lang={lang} only={e} /></section>
-      <section><h2>{t.prefsTitle}</h2><Palette brush={brush} onChange={setBrush} t={t} /><Week e={e} p={p} t={t} lang={lang} brush={brush} /></section>
+      <section><h2>{t.prefsTitle}</h2><p className="quiet small">{t.gridHint}</p><Week e={e} p={p} t={t} lang={lang} /></section>
 
       <div className="folds">
       <More title={t.rotationTitle}><Rotation e={e} p={p} t={t} lang={lang} edit={edit} /></More>

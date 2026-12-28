@@ -1,6 +1,6 @@
 /** Pieces shared by the first-time setup and the everyday pages, so both look and work the same. */
 import { useState } from 'react'
-import type { AbsenceType, Employee, Lang, OwnHours, Project, Shift } from '../engine/types'
+import type { AbsenceType, Employee, Lang, OwnHours, Pref, Project, Shift } from '../engine/types'
 import { ABSENCES, capacity, draftProject, newEmployee, normalize, uid } from '../engine/model'
 import { ownShift } from '../engine/rules'
 import { addDays, isoWeek, mondayOf, todayISO } from '../engine/dates'
@@ -105,52 +105,43 @@ export function AddPeople({ p, t, onAdded }: { p: Project; t: T; onAdded?: (e: E
 export type Edit = (fn: (x: Employee) => void, tag?: string) => void
 export const editPerson = (id: string): Edit => (fn, tag = '') => update(d => { const x = d.employees.find(q => q.id === id); if (x) fn(x) }, tag && `${tag}:${id}`)
 
-/** What a tap on the week grid sets; tapping again takes it away. */
-export type Brush = -2 | 1 | -1 | 'own'
-const BRUSHES: Brush[] = [-2, 1, -1, 'own']
+/** Tapping a cell walks through these; own hours come last, since they open more fields. */
+type Mark = Pref | 'own'
+const NEXT: Record<string, Mark> = { '0': -2, '-2': 1, '1': -1, '-1': 'own', own: 0 }
 const MARK: Record<string, string> = { '1': '+', '0': '', '-1': '−', '-2': '×' }
 
-export function Palette({ brush, onChange, t }: { brush: Brush; onChange: (b: Brush) => void; t: T }) {
-  return (
-    <>
-      <p className="quiet small">{t.brushHint}</p>
-      <div className="palette" role="group" aria-label={t.prefsTitle}>{BRUSHES.map(b => (
-        <button key={b} type="button" aria-pressed={b === brush} onClick={() => onChange(b)}><span className={`pref p${b}`} aria-hidden="true">{b === 'own' ? <Icon name="clock" /> : MARK[b]}</span>{b === 'own' ? t.ownHours : t.pref[b]}</button>
-      ))}</div>
-    </>
-  )
-}
-
 /** One person's normal week: what suits, and any day with hours of their own. */
-export function Week({ e, p, t, lang, brush }: P & { e: Employee; brush: Brush }) {
+export function Week({ e, p, t, lang }: P & { e: Employee }) {
   const edit = editPerson(e.id), week = [0, 1, 2, 3, 4, 5, 6]
   const days = week.filter(d => e.own[d] || p.shifts.some(s => s.need[d] > 0)) // closed days are not worth asking about
-  const paint = (cells: [number, Shift][]) => edit(x => {
-    if (brush === 'own') {
-      const some = [...new Map(cells).entries()], off = some.every(([d]) => x.own[d])
-      some.forEach(([d, s]) => { if (off) x.own[d] = null; else x.own[d] ??= { start: s.start, end: s.start + s.duration } })
-      return
-    }
-    const off = cells.every(([d, s]) => !x.own[d] && x.prefs[d][s.id] === brush)
-    cells.forEach(([d, s]) => { x.own[d] = null; if (off) delete x.prefs[d][s.id]; else x.prefs[d][s.id] = brush })
-  })
+  const markOf = (d: number, s: Shift): Mark => (e.own[d] ? 'own' : e.prefs[d][s.id] ?? 0)
+  // a whole line skips own hours: those are for one day at a time
+  const cycle = (cells: [number, Shift][]) => {
+    if (!cells.length) return
+    const next = NEXT[String(markOf(...cells[0]))], to: Mark = next === 'own' && cells.length > 1 ? 0 : next
+    edit(x => cells.forEach(([d, s]) => {
+      x.own[d] = to === 'own' ? { start: s.start, end: s.start + s.duration } : null
+      if (to === 'own' || to === 0) delete x.prefs[d][s.id]; else x.prefs[d][s.id] = to
+    }))
+  }
   const setOwn = (d: number, start: number, to: number) => edit(x => { x.own[d] = { start, end: to % 1440 <= start ? (to % 1440) + 1440 : to % 1440 } }, `own${d}`)
   return (
     <div className="week">
       <table className="prefs" aria-label={`${e.name}: ${t.prefsTitle}`}>
-        <thead><tr><td />{days.map(d => <th key={d} scope="col"><button type="button" aria-label={t.weekdaysLong[d]} onClick={() => paint(p.shifts.filter(s => s.need[d] > 0).map(s => [d, s] as [number, Shift]).reverse())}>{t.weekdays[d]}</button></th>)}</tr></thead>
+        <thead><tr><td />{days.map(d => <th key={d} scope="col"><button type="button" aria-label={t.weekdaysLong[d]} onClick={() => cycle(p.shifts.filter(s => s.need[d] > 0).map(s => [d, s] as [number, Shift]))}>{t.weekdays[d]}</button></th>)}</tr></thead>
         <tbody>
           {p.shifts.map((s, i) => (
             <tr key={s.id}>
-              <th scope="row"><button type="button" aria-label={s.name[lang]} onClick={() => paint(days.map(d => [d, s]))}><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span><span className="pref-name">{s.name[lang]}</span></button></th>
+              <th scope="row"><button type="button" aria-label={s.name[lang]} onClick={() => cycle(days.map(d => [d, s]))}><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span><span className="pref-name">{s.name[lang]}</span></button></th>
               {days.map(d => {
                 const h = e.own[d], v = e.prefs[d][s.id] ?? 0, main = h && ownShift(p, d, h) === i, part = h && s.need[d] > 0 && h.start < s.start + s.duration && h.end > s.start
-                return <td key={d}><button type="button" className={`pref ${h ? (part ? 'pown' : 'pidle') : `p${v}`}`} aria-label={`${t.weekdaysLong[d]}, ${s.name[lang]}: ${h ? `${t.ownHours} ${hours(h)}` : t.pref[v]}`} onClick={() => paint([[d, s]])}>{h ? main && <HoursMark h={h} /> : MARK[v]}</button></td>
+                return <td key={d}><button type="button" className={`pref ${h ? (part ? 'pown' : 'pidle') : `p${v}`}`} aria-label={`${t.weekdaysLong[d]}, ${s.name[lang]}: ${h ? `${t.ownHours} ${hours(h)}` : t.pref[v]}`} onClick={() => cycle([[d, s]])}>{h ? main && <HoursMark h={h} /> : MARK[v]}</button></td>
               })}
             </tr>
           ))}
         </tbody>
       </table>
+      <ul className="key">{([-2, 1, -1, 'own'] as const).map(m => <li key={m}><span className={`pref p${m}`} aria-hidden="true">{m === 'own' ? <Icon name="clock" /> : MARK[m]}</span>{m === 'own' ? t.ownHours : t.pref[m]}</li>)}</ul>
       {week.map(d => { const h = e.own[d]; return h && (
         <div key={d} className="own-row" role="group" aria-label={`${t.ownHours}, ${t.weekdaysLong[d]}`}>
           <b>{t.weekdaysLong[d]}</b>
