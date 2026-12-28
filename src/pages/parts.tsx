@@ -42,13 +42,17 @@ export function ShiftFields({ s, p, t, lang }: P & { s: Shift }) {
       <div className="pair">
         <TimeSelect label={t.timeFrom} value={s.start} onChange={m => times(m, end % 1440)} />
         <TimeSelect label={t.timeTo} note={end > 1440 ? t.nextDayMark : undefined} value={end} onChange={m => times(s.start, m)} />
+        {p.open ? <NumberField label={varies ? `${t.places} (${Math.min(...open)}–${least})` : t.places} integer min={1} max={99} value={least} onChange={n => editShift(s.id, x => {
+          x.need = x.need.some(v => v > 0) ? x.need.map(v => (v ? n : 0)) : x.need.map(() => n); x.max = n
+        }, 'most')} /> : <>
         <NumberField label={varies ? `${t.leastLong} (${Math.min(...open)}–${least})` : t.leastLong} integer min={1} max={99} value={least} onChange={n => editShift(s.id, x => {
           // moves every open day by the same rule; closed days stay closed
           x.need = x.need.some(v => v > 0) ? x.need.map(v => (v ? n : 0)) : x.need.map(() => n)
           x.max = Math.max(x.max, n)
         }, 'least')} />
-        <NumberField label={t.mostLong} integer min={1} max={99} value={s.max} onChange={n => editShift(s.id, x => { x.max = n; x.need = x.need.map(v => Math.min(v, n)) }, 'most')} />
+        <NumberField label={t.mostLong} integer min={1} max={99} value={s.max} onChange={n => editShift(s.id, x => { x.max = n; x.need = x.need.map(v => Math.min(v, n)) }, 'most')} /></>}
       </div>
+      {p.open && <p className="quiet small">{t.placesHint}</p>}
     </>
   )
 }
@@ -58,11 +62,11 @@ export function AddShift({ p, t }: { p: Project; t: T }) {
     <button type="button" className="btn wide" onClick={() => update(d => {
       const used = new Set(d.shifts.map(s => s.color)), color = [0, 1, 2, 3, 4, 5].find(c => !used.has(c)) ?? 0
       const free = (l: Lang) => [...(l === 'en' ? 'DEPLXZ' : d.open ? 'IPKLXZ' : 'VPKLXZ')].find(q => !d.shifts.some(s => s.letter[l] === q)) ?? '?'
-      const like = d.shifts[0]?.need.map(n => (n ? 1 : 0)) ?? Array(7).fill(1)
+      const like = d.shifts[0]?.need.map(n => (n ? (d.open ? n : 1) : 0)) ?? Array(7).fill(1)
       const id = `s${uid()}`
       // someone who is off a whole weekday stays off it
       d.employees.forEach(e => e.prefs.forEach(day => { if (d.shifts.every(q => day[q.id] === -2)) day[id] = -2 }))
-      d.shifts.push({ id, name: d.open ? { fi: 'Ilta', en: 'Evening' } : { fi: 'Välivuoro', en: 'Day shift' }, letter: { fi: free('fi'), en: free('en') }, start: d.open ? 1020 : 600, duration: d.open ? 180 : 480, unpaidBreak: 0, color, need: like, max: 2, skills: {} })
+      d.shifts.push({ id, name: d.open ? { fi: 'Ilta', en: 'Evening' } : { fi: 'Välivuoro', en: 'Day shift' }, letter: { fi: free('fi'), en: free('en') }, start: d.open ? 1020 : 600, duration: d.open ? 180 : 480, unpaidBreak: 0, color, need: like, max: d.open ? Math.max(1, ...like) : 2, skills: {} })
     })}><Icon name="plus" />{t.addShift}</button>
   )
 }
@@ -74,7 +78,7 @@ export function Enough({ p, t, lang }: P) {
   const num = (n: number) => fmtNum(lang, n, 0)
   if (!c.need) return null
   return <p className={`tip ${c.have < c.need - slack ? '' : 'ok'}`} role="status">
-    {c.have < c.need - slack ? t.short(num(c.need), Math.ceil((c.need - c.have) / avg)) : some ? t.enoughPeople : c.have > c.most + slack ? t.tooMuch(num(c.have - c.most)) : t.enough}
+    {c.have < c.need - slack ? t.short(num(c.need), Math.ceil((c.need - c.have) / avg)) : some ? t.enoughPeople : c.agreed > c.most + slack ? t.tooMuch(num(c.agreed - c.most)) : t.enough}
   </p>
 }
 
@@ -177,8 +181,8 @@ export function Kind({ p, t }: { p: Project; t: T }) {
   return (
     <div className="ask"><p><b>{t.kind}</b></p>
       <Segmented label={t.kind} value={p.open ? 1 : 0} options={[[0, t.kindShifts], [1, t.kindOpen]] as const} onChange={v => update(d => {
-        const { shifts, open, self } = draftProject(d.name, !!v)
-        Object.assign(d, { shifts, open, self }); d.employees.forEach(e => { e.self = self; e.prefs = e.prefs.map(() => ({})) })
+        const { shifts, open, self, share } = draftProject(d.name, !!v)
+        Object.assign(d, { shifts, open, self, share }); d.employees.forEach(e => { e.self = self; e.hours = share ? null : e.hours ?? 38; e.prefs = e.prefs.map(() => ({})) })
       })} />
       <p className="quiet small">{p.open ? t.kindHint.open : t.kindHint.shifts}</p></div>
   )

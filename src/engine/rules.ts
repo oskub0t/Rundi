@@ -33,7 +33,10 @@ export interface Ctx {
   absent: Uint8Array[] // per employee [d]: 1 leave, 2 day-off wish
   pref: Int8Array[]
   target: number[] // hours over the period incl. carry
+  targetMax: number[] // the same at the top of an agreed range
   contract: number[] // hours over the period without carry
+  contractMax: number[] // the same at the top of an agreed range
+  weekHours: ([number, number] | null)[][] // [person][week] agreed hours, lowest and highest; null = none agreed or on leave
   able: number[] // hours over the period each person could be asked for
   expNights: number[]
   expWeekends: number[]
@@ -82,11 +85,12 @@ export function compile(p: Project): Ctx {
   const dow = new Int8Array(N).map((_, i) => weekday(day0 - HISTORY + i))
   const need = new Int16Array(days * S)
   for (let d = 0; d < days; d++) for (let s = 0; s < S; s++) need[d * S + s] = needOn(p, day0 + d, p.shifts[s])
-  const max = need.map((n, k) => (n ? p.shifts[k % S].max : 0))
+  // with opening hours the number per day is the number of places, and every one of them should be taken
+  const max = need.map((n, k) => (n ? (p.open ? n : p.shifts[k % S].max) : 0))
 
   const locks = new Set(p.locks)
   const blocked: Uint8Array[] = [], absent: Uint8Array[] = [], pref: Int8Array[] = [], locked: Uint8Array[] = []
-  const contract: number[] = [], pattern: (Int8Array | null)[] = []
+  const contract: number[] = [], contractMax: number[] = [], weekHours: Ctx['weekHours'] = [], pattern: (Int8Array | null)[] = []
   const nightW: number[] = [], weekendW: number[] = []
   // people without set hours: what a normal week could hold, given their days, wishes and leave
   const FULL_WEEK = 40, FULL_DAYS = 5
@@ -120,7 +124,13 @@ export function compile(p: Project): Ctx {
       if (locks.has(`${e.id}|${fromDay(day0 + d)}`)) lk[d] = 1
     }
     blocked.push(b); absent.push(a); pref.push(pr); locked.push(lk)
-    contract.push(((e.hours ?? 0) * credited) / 7)
+    const lo = e.hours ?? 0, hi = Math.max(lo, e.hoursMax ?? lo)
+    contract.push((lo * credited) / 7)
+    contractMax.push((hi * credited) / 7)
+    weekHours.push(Array.from({ length: p.weeks }, (_, wk) => {
+      const here = 7 - credit.subarray(wk * 7, wk * 7 + 7).reduce((x, y) => x + y, 0)
+      return e.hours && here > 2 ? [(lo * here) / 7, (hi * here) / 7] : null // Mon-Fri off is a week off
+    }))
     nightW.push(nightDays / days)
     weekendW.push(weekendDays / days)
     present.push(credited)
@@ -149,7 +159,7 @@ export function compile(p: Project): Ctx {
   })
   // week by week, whatever is left under the most people per shift is split evenly;
   // someone who can take only part of an even share leaves the rest to the others
-  const able = contract.map((h, i) => (room[i] ? room[i]!.reduce((x, y) => x + y, 0) : h))
+  const able = contractMax.map((h, i) => (room[i] ? room[i]!.reduce((x, y) => x + y, 0) : h))
   const sharing = room.flatMap((r, i) => (r && !pattern[i] ? [i] : []))
   for (let wk = 0; wk < p.weeks && sharing.length; wk++) {
     let left = 0
@@ -166,6 +176,8 @@ export function compile(p: Project): Ctx {
     nightW[i] *= h; weekendW[i] *= h
   })
 
+  room.forEach((r, i) => { if (r) contractMax[i] = contract[i] })
+
   let nights = 0, weekends = 0
   for (let d = 0; d < days; d++) for (let s = 0; s < S; s++) {
     if (night[s]) nights += need[d * S + s]
@@ -178,10 +190,12 @@ export function compile(p: Project): Ctx {
   const carry = (i: number) => p.carry[p.employees[i].id] ?? { hours: 0, nights: 0, weekends: 0 }
   const range = Array.from({ length: E }, (_, i) => i)
   return {
-    p, days, day0, N, S, start, end, paid, night, order, rank, dow, need, max, blocked, absent, pref, locked, contract, able, pattern,
+    p, days, day0, N, S, start, end, paid, night, order, rank, dow, need, max, blocked, absent, pref, locked, contract, contractMax, weekHours, able, pattern,
+    targetMax: range.map(i => Math.max(0, contractMax[i] - carry(i).hours)),
     target: range.map(i => Math.max(0, contract[i] - carry(i).hours)),
-    // zero contract hours = on call: no period cap, only the weekly one
-    capHours: range.map(i => (p.employees[i].hours ?? 0) > 0 ? Math.max(contract[i], contract[i] - carry(i).hours) + p.rules.extraHours * p.weeks : Infinity),
+    // zero contract hours = on call: no period cap, only the weekly one. Without set hours: five days a week.
+    capHours: range.map(i => p.employees[i].hours === null ? (pattern[i] ? Infinity : able[i])
+      : contractMax[i] > 0 ? Math.max(contractMax[i], contractMax[i] - carry(i).hours) + p.rules.extraHours * p.weeks : Infinity),
     expNights: range.map(i => Math.max(0, share(nightW, nights, i) - carry(i).nights)),
     expWeekends: range.map(i => Math.max(0, share(weekendW, weekends, i) - carry(i).weekends)),
     firstStart: S ? Math.min(...start) : 0,
@@ -311,9 +325,12 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
     }
   }
 
-  const dev = hours - c.target[e]
+  // on call (0 h) stays a last resort even with an upper limit; inside a range only a light pull to the middle
+  const lo = c.target[e], hi = c.contract[e] ? c.targetMax[e] : lo
+  const dev = hours < lo ? hours - lo : hours > hi ? hours - hi : 0
+  if (hi > lo) soft += w.hours * 0.01 * (hours - (lo + hi) / 2) ** 2
   soft += w.hours * 0.12 * dev * dev * (dev > 0 ? 1.3 : 1)
-  if (hours > c.capHours[e] + 1e-9) bad('overtime', N - 1, hours - c.contract[e])
+  if (hours > c.capHours[e] + 1e-9) bad('overtime', N - 1, hours - c.contractMax[e])
   soft += w.fairness * 4 * (nights - c.expNights[e]) ** 2
   soft += w.fairness * 4 * (weekendShifts - c.expWeekends[e]) ** 2
   return hard * HARD + soft

@@ -4,7 +4,11 @@ import { fromDay, toDay } from './dates'
 
 export interface PersonStats {
   id: string; name: string
-  hours: number; contract: number; target: number; onCall: boolean
+  hours: number; contract: number; target: number; targetMax: number; onCall: boolean
+  /** hours above (+) or below (-) the target, 0 inside an agreed range */
+  diff: number
+  /** planned hours as a share of the agreed ones, for the period and week by week; anywhere inside a range is 1; null = none agreed or away */
+  use: number | null; weekUse: (number | null)[]; weekPlanned: number[]
   /** no hours given: the target is an even share */
   shared: boolean
   shifts: number[]; total: number
@@ -25,8 +29,10 @@ export interface Analytics {
   /** [weekday][hour] average people at work and needed */
   onDuty: number[][]; wanted: number[][]
   daily: { date: string; need: number[]; max: number[]; have: number[] }[]
-  /** planned hours as a share of the hours at the most people per shift, 0–1; null where nothing is open */
-  utilization: { total: number | null; byDay: (number | null)[]; byShift: (number | null)[]; cells: (number | null)[][] }
+  /** capacity: planned hours as a share of the hours at the most people per shift, 0–1; null where nothing is open */
+  utilization: { total: number | null; byDay: (number | null)[]; byShift: (number | null)[]; cells: (number | null)[][]; byWeek: (number | null)[]; empty: number }
+  /** everyone with agreed hours together */
+  staffUse: { total: number | null; byWeek: (number | null)[] }
   prefScore: number | null
   fairness: { hours: number; nights: number; weekends: number; score: number }
   totalHours: number
@@ -70,10 +76,13 @@ export function analyse(p: Project): Analytics {
     }
   }
 
+  let empty = 0
+  const usedW = Array<number>(p.weeks).fill(0), fullW = Array<number>(p.weeks).fill(0)
   const used = Array.from({ length: S }, () => Array<number>(7).fill(0)), full = Array.from({ length: S }, () => Array<number>(7).fill(0))
   for (let d = 0; d < c.days; d++) for (let s = 0; s < S; s++) {
     const k = d * S + s
     if (c.max[k]) { used[s][d % 7] += n[k] * c.paid[s]; full[s][d % 7] += c.max[k] * c.paid[s] }
+    if (c.max[k]) { const w = (d / 7) | 0; usedW[w] += n[k] * c.paid[s]; fullW[w] += c.max[k] * c.paid[s]; empty += Math.max(0, c.max[k] - n[k]) }
   }
   const sum = (x: number[]) => x.reduce((a, b) => a + b, 0), ratio = (u: number, f: number) => (f ? u / f : null)
   const utilization: Analytics['utilization'] = {
@@ -81,10 +90,15 @@ export function analyse(p: Project): Analytics {
     byDay: [0, 1, 2, 3, 4, 5, 6].map(d => ratio(sum(used.map(x => x[d])), sum(full.map(x => x[d])))),
     byShift: used.map((x, s) => ratio(sum(x), sum(full[s]))),
     cells: used.map((x, s) => x.map((u, d) => ratio(u, full[s][d]))),
+    byWeek: usedW.map((u, w) => ratio(u, fullW[w])), empty,
   }
 
+  // agreed hours a plan is measured against: the plan itself inside a range, otherwise the nearer end
+  const agreed = (h: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, h))
+  const refs: { have: number; want: number }[][] = []
   const people = p.employees.map((e, i): PersonStats => {
     const row = rows[i], shifts = Array<number>(S).fill(0)
+    const weekPlanned = Array<number>(p.weeks).fill(0)
     let hours = 0, nights = 0, weekends = 0, pref = 0, neutral = 0, avoided = 0, longest = 0, run = 0, quick = 0, lone = 0
     let shortest: number | null = null, last = -1, lastI = -99, kept = 0, judged = 0, wishes = 0, wishesMet = 0, free = 0
     for (let k = 0; k < c.N; k++) {
@@ -98,7 +112,7 @@ export function analyse(p: Project): Analytics {
       }
       if (s < 0) continue
       if (d >= 0) {
-        shifts[s]++; hours += c.paid[s]
+        shifts[s]++; hours += c.paid[s]; weekPlanned[(d / 7) | 0] += c.paid[s]
         if (c.night[s]) nights++
         if (d % 7 >= 5) weekends++
         const v = c.pref[i][d * S + s]
@@ -124,8 +138,13 @@ export function analyse(p: Project): Analytics {
     const w = p.weeks
     const strain = !total ? 0 : Math.min(100, Math.round(
       (nights / w) * 9 + (quick / w) * 14 + Math.max(0, longest - 4) * 7 + (lone / w) * 9 + (weekends / w) * 6
-      + (e.hours ? Math.max(0, hours / w - e.hours) * 2 : 0)))
+      + (e.hours ? Math.max(0, hours / w - Math.max(e.hours, e.hoursMax ?? 0)) * 2 : 0)))
+    const want = agreed(hours, c.contract[i], c.contractMax[i]), has = !!e.hours && c.contract[i] > 0
+    refs.push(has ? c.weekHours[i].map((r, k) => ({ have: r ? weekPlanned[k] : 0, want: r ? agreed(weekPlanned[k], r[0], r[1]) : 0 })).concat({ have: hours, want }) : [])
     return {
+      use: has ? hours / want : null, weekPlanned,
+      weekUse: c.weekHours[i].map((r, k) => (r ? ratio(weekPlanned[k], agreed(weekPlanned[k], r[0], r[1])) : null)),
+      targetMax: c.targetMax[i], diff: hours - agreed(hours, c.target[i], c.targetMax[i]),
       id: e.id, name: e.name, hours, contract: c.contract[i], target: c.target[i], onCall: e.hours === 0, shared: e.hours === null, shifts, total,
       nights, expNights: c.expNights[i], weekends, expWeekends: c.expWeekends[i], freeWeekends: free,
       preferred: pref, neutral, avoided, wishes, wishesMet, longestRun: longest, quickReturns: quick, loneDaysOff: lone,
@@ -139,12 +158,14 @@ export function analyse(p: Project): Analytics {
     const h = have.reduce((a, b) => a + b, 0), w = want.reduce((a, b) => a + b, 0)
     return evenness(have, w ? want.map(x => (x * h) / w) : want)
   }
-  const fh = scaled(staff.map(x => x.hours), staff.map(x => x.target))
+  const fh = scaled(staff.map(x => x.hours), staff.map(x => x.hours - x.diff))
   const fn = scaled(staff.map(x => x.nights), staff.map(x => x.expNights))
   const fw = scaled(staff.map(x => x.weekends), staff.map(x => x.expWeekends))
+  const team = (k: number) => { const r = refs.filter(x => x.length).map(x => x[k]); return ratio(sum(r.map(x => x.have)), sum(r.map(x => x.want))) }
   const good = people.reduce((a, x) => a + x.preferred + x.neutral, 0), all = people.reduce((a, x) => a + x.total, 0)
   return {
     ctx: c, rows, needed, filled, issues, over, gaps: findGaps(c, rows), people, onDuty, wanted, daily, utilization,
+    staffUse: { total: team(p.weeks), byWeek: Array.from({ length: p.weeks }, (_, w) => team(w)) },
     prefScore: all ? good / all : null,
     fairness: { hours: fh, nights: fn, weekends: fw, score: Math.round((fh + fn + fw) / 3) },
     totalHours: people.reduce((a, x) => a + x.hours, 0),
@@ -163,7 +184,7 @@ export function candidates(a: Analytics, date: string, shiftId: string) {
   a.rows.forEach((row, e) => {
     const r = whyNot(a.ctx, e, row, d, s)
     const x = a.people[e]
-    if (r === null) can.push({ id: x.id, name: x.name, diff: x.hours - x.target, pref: a.ctx.pref[e][d * a.ctx.S + s] })
+    if (r === null) can.push({ id: x.id, name: x.name, diff: x.diff, pref: a.ctx.pref[e][d * a.ctx.S + s] })
     else stopped.set(r, (stopped.get(r) ?? 0) + 1)
   })
   can.sort((x, y) => y.pref - x.pref || x.diff - y.diff)

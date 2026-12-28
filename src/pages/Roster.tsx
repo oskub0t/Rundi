@@ -176,7 +176,7 @@ const cls = (wd: number, hol?: string) => `${wd === 0 ? 'week-start' : ''} ${wd 
 const Row = memo(function Row({ r, p, a, days, first, t, lang, locks, issueAt, activeCol }: {
   r: number; p: Project; a: Analytics; days: string[]; first: number; t: T; lang: Lang; locks: Set<string>; issueAt: Map<string, string>; activeCol: number
 }) {
-  const e = p.employees[r], x = a.people[r], row = p.assignments[e.id] ?? {}, diff = x.hours - x.target
+  const e = p.employees[r], x = a.people[r], row = p.assignments[e.id] ?? {}, diff = x.diff
   return (
     <tr>
       <th scope="row" className="who" data-tip={`${e.name}: ${fmtNum(lang, x.hours)} ${t.h}${x.onCall || x.shared ? '' : ` (${fmtSigned(lang, diff)})`}`}>

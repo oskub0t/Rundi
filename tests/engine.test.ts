@@ -139,7 +139,8 @@ describe('opening hours', () => {
     p.employees = ['A', 'B', 'C'].map(n => ({ ...newEmployee(n, p.self), hours: 24 }))
     p.employees[0].prefs[0].open = -2
     const q = solve(p, 500).p, a = analyse(q)
-    expect(a.issues).toEqual([]); expect(a.over).toEqual([]); expect(a.gaps).toEqual([])
+    expect(a.issues).toEqual([]); expect(a.over).toEqual([])
+    expect(a.gaps.reduce((n, g) => n + g.missing, 0)).toBe(a.utilization.empty) // every empty place is reported
     expect(a.utilization.byDay.slice(5)).toEqual([null, null]); expect(a.utilization.total!).toBeGreaterThan(0.85)
     for (let w = 0; w < 4; w++) expect(q.assignments[p.employees[0].id][addDays(p.start, w * 7)]).toBeUndefined()
   })
@@ -172,6 +173,34 @@ describe('without weekly hours', () => {
   it('leave does not have to be worked back', () => {
     const p = team(4, true, q => { q.employees[0].absences = [{ id: 'a', type: 'annual', from: q.start, to: addDays(q.start, 13) }] })
     const t = compile(p).contract; expect(t[0]).toBeCloseTo(40); expect(t[1]).toBeCloseTo(280 / 3)
+  })
+})
+
+describe('agreed hours', () => {
+  it('measures each week and the period against the contract, with leave taken off', () => {
+    const p = draftProject('x'); p.employees = [newEmployee('A', false, 40), newEmployee('B', false, null)]
+    p.employees[0].absences = [{ id: 'a', type: 'annual', from: addDays(p.start, 14), to: addDays(p.start, 20) }]
+    const id = p.employees[0].id
+    p.assignments = { [id]: Object.fromEntries([0, 1, 2, 3, 4, 7, 8, 21, 22, 23, 24, 25, 26].map(d => [addDays(p.start, d), 'am'])) }
+    const a = analyse(p), [x, y] = a.people
+    expect(x.weekUse).toEqual([1, 0.4, null, 1.2]); expect(x.use).toBeCloseTo(104 / 120)
+    expect(y.use).toBeNull(); expect(a.staffUse.total).toBeCloseTo(104 / 120); expect(a.staffUse.byWeek[2]).toBeNull()
+  })
+  it('anywhere inside a range is full use, and the planner stays inside it', () => {
+    const p = draftProject('x', true); p.employees = [0, 1, 2].map(i => ({ ...newEmployee('P' + i, true, 20), hoursMax: 32 }))
+    const a = analyse(solve(p, 600).p)
+    a.people.forEach(x => { expect(x.hours).toBeGreaterThanOrEqual(80); expect(x.hours).toBeLessThanOrEqual(128); expect(x.use).toBe(1); expect(x.diff).toBe(0) })
+    expect(a.utilization.total).toBe(1)
+  })
+  it('never plans more than five days a week on average to fill places when no hours are given', () => {
+    const p = draftProject('x', true); p.shifts[0].need = Array(7).fill(3); p.shifts[0].max = 3
+    p.employees = [0, 1, 2, 3].map(i => newEmployee('P' + i, true, null))
+    const a = analyse(solve(p, 600).p)
+    expect(a.issues).toEqual([]); a.people.forEach(x => expect(x.total).toBe(20)); expect(a.utilization.empty).toBe(4)
+  })
+  it('reads openings saved with a fewest and a most as places', () => {
+    const p = draftProject('x', true); p.shifts[0].need = [1, 1, 1, 1, 1, 0, 0]; p.shifts[0].max = 3
+    expect(normalize(JSON.parse(JSON.stringify(p)))!.shifts[0].need).toEqual([3, 3, 3, 3, 3, 0, 0])
   })
 })
 

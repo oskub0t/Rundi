@@ -20,7 +20,7 @@ export function People({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
             {p.employees.map(x => (
               <li key={x.id}>
                 <button type="button" aria-current={x.id === sel || undefined} onClick={() => { setSel(x.id); if (!wide) scrollTo(0, 0) }}>
-                  <span className="who-name">{x.name}</span><span className="num quiet">{x.hours === null ? t.shared : `${fmtNum(lang, x.hours, 2)} ${t.perWeek}`}</span>
+                  <span className="who-name">{x.name}</span><span className="num quiet">{x.hours === null ? t.shared : `${fmtNum(lang, x.hours, 2)}${x.hoursMax ? `–${fmtNum(lang, x.hoursMax, 2)}` : ''} ${t.perWeek}`}</span>
                   {x.absences.length > 0 && <span className="quiet small">{t.abs[x.absences[0].type]} <span className="num">{fmtRange(lang, x.absences[0].from, x.absences[0].to)}</span></span>}
                 </button>
               </li>
@@ -42,7 +42,9 @@ function Editor({ e, p, t, lang, onBack, onSelect }: { e: Employee; p: Project; 
         <label className="field"><span className="label">{t.name}</span><input name="name" autoComplete="off" value={e.name} maxLength={80} onChange={v => edit(x => { x.name = v.target.value }, 'name')} /></label>
         <Segmented label={t.crewIs} value={e.self ? 1 : 0} options={[[0, t.staffOne], [1, t.selfOne]] as const} onChange={v => edit(x => { x.self = !!v })} />
         <Segmented label={t.hoursTitle} value={e.hours === null ? 1 : 0} options={[[1, t.hoursShare], [0, t.hoursSet]] as const} onChange={v => edit(x => { x.hours = v ? null : 38 })} />
-        {e.hours !== null && <><NumberField label={e.self ? t.wantHours : t.contract} unit={t.h} value={e.hours} max={60} step={0.5} onChange={n => edit(x => { x.hours = n }, 'hours')} describedBy="oncall" />
+        {e.hours !== null && <><p className="label">{e.self ? t.wantHours : t.contract}</p><div className="pair"><NumberField label={t.least} unit={t.h} value={e.hours} max={60} step={0.5} onChange={n => edit(x => { x.hours = n; if ((x.hoursMax ?? 0) <= n) x.hoursMax = null }, 'hours')} describedBy="oncall" />
+        <NumberField label={t.most} unit={t.h} value={e.hoursMax ?? e.hours} min={e.hours} max={60} step={0.5} onChange={n => edit(x => { x.hoursMax = n > (x.hours ?? 0) ? n : null }, 'hoursMax')} describedBy="range" /></div>
+        <p className="quiet small" id="range">{t.rangeHint}</p>
         <p className="quiet small" id="oncall">{e.self ? t.onCallSelf : t.onCall}</p></>}
       </section>
 

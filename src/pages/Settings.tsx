@@ -29,8 +29,8 @@ export function Settings({ p, t, lang }: { p: Project; t: T; lang: Lang }) {
             <li key={s.id} className="card">
               <ShiftFields s={s} p={p} t={t} lang={lang} />
               <More title={t.shiftMore}>
-                <fieldset className="need"><legend>{t.perDay}</legend><p className="quiet small">{t.perDayHint}</p>
-                  {t.weekdays.map((wd, d) => <div key={d} className="need-day"><span aria-hidden="true">{t.weekdaysLong[d]}</span><NumberField hideLabel integer label={`${s.name[lang]}, ${t.weekdaysLong[d]}`} max={s.max} value={s.need[d]} onChange={n => editShift(s.id, x => { x.need[d] = n }, `need${wd}`)} /></div>)}
+                <fieldset className="need"><legend>{p.open ? t.places : t.perDay}</legend><p className="quiet small">{t.perDayHint}</p>
+                  {t.weekdays.map((wd, d) => <div key={d} className="need-day"><span aria-hidden="true">{t.weekdaysLong[d]}</span><NumberField hideLabel integer label={`${s.name[lang]}, ${t.weekdaysLong[d]}`} max={p.open ? 99 : s.max} value={s.need[d]} onChange={n => editShift(s.id, x => { x.need[d] = n; if (p.open) x.max = Math.max(1, ...x.need) }, `need${wd}`)} /></div>)}
                 </fieldset>
                 <div className="pair">
                   <NumberField label={t.brk} unit={t.min} integer max={180} step={15} value={s.unpaidBreak} onChange={n => editShift(s.id, x => { x.unpaidBreak = Math.min(n, x.duration - 30) }, 'brk')} />

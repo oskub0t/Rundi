@@ -42,6 +42,8 @@ export interface Employee {
   self: boolean
   /** hours per week: contract, or for the self-employed what they want; null = not given, gets an even share of the work */
   hours: number | null
+  /** upper end when the hours are agreed as a range; null = exactly `hours` */
+  hoursMax: number | null
   skills: string[]
   /** [weekday][shiftId]; missing = 0 */
   prefs: Record<string, Pref>[]

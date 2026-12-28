@@ -17,7 +17,7 @@ export const defaultShifts = (): Shift[] => [
 ]
 
 export const newEmployee = (name: string, self = false, hours: number | null = 38): Employee => ({
-  id: uid(), name, self, hours, skills: [], prefs: Array.from({ length: 7 }, () => ({})),
+  id: uid(), name, self, hours, hoursMax: null, skills: [], prefs: Array.from({ length: 7 }, () => ({})),
   rotation: { mode: 'free', pattern: [], offset: null }, absences: [],
 })
 
@@ -29,10 +29,10 @@ export const newProject = (name: string): Project => ({
 
 /** A first draft for the setup steps: the same few people every day, for the user to correct. */
 export const draftProject = (name: string, open = false): Project => {
-  const p = { ...newProject(name), share: true }
+  const p = { ...newProject(name), share: open }
   if (open) return {
     ...p, weeks: 4, setup: 0, open, self: true,
-    shifts: [{ id: 'open', name: { fi: 'Päivä', en: 'Day' }, letter: { fi: 'P', en: 'D' }, start: 540, duration: 480, unpaidBreak: 0, color: 3, need: [1, 1, 1, 1, 1, 0, 0], max: 2, skills: {} }],
+    shifts: [{ id: 'open', name: { fi: 'Päivä', en: 'Day' }, letter: { fi: 'P', en: 'D' }, start: 540, duration: 480, unpaidBreak: 0, color: 3, need: [2, 2, 2, 2, 2, 0, 0], max: 2, skills: {} }],
   }
   p.shifts.forEach(s => { const n = s.id === 'night' ? 1 : 2; s.need = Array(7).fill(n); s.max = n + 1 })
   return { ...p, weeks: 4, setup: 0 }
@@ -86,9 +86,10 @@ export const cycleHours = (shifts: Shift[], pattern: string[]) =>
 export function capacity(p: Project) {
   const c = compile(p)
   let need = 0, most = 0
+  const agreed = c.contract.reduce((a, b) => a + b, 0)
   for (let d = 0; d < c.days; d++) for (let s = 0; s < c.S; s++) { need += c.need[d * c.S + s] * c.paid[s]; most += c.max[d * c.S + s] * c.paid[s] }
   const have = c.able.reduce((a, b) => a + b, 0)
-  return { need: need / p.weeks, most: most / p.weeks, have: have / p.weeks, slots: c.need.reduce((a, b) => a + b, 0) }
+  return { need: need / p.weeks, most: most / p.weeks, have: have / p.weeks, agreed: agreed / p.weeks, slots: c.need.reduce((a, b) => a + b, 0) }
 }
 
 /** Start the next list: same team and settings, history and balances carried over. */
@@ -110,7 +111,7 @@ export function nextPeriod(p: Project): Project {
     }
     const clamp = (x: number, m: number) => Math.round(Math.max(-m, Math.min(m, x)) * 10) / 10
     carry[e.id] = {
-      hours: e.hours ? clamp(hours - c.target[i], 40) : 0,
+      hours: e.hours ? clamp(hours - Math.min(c.targetMax[i], Math.max(c.target[i], hours)), 40) : 0,
       nights: clamp(nights - c.expNights[i], 6),
       weekends: clamp(weekends - c.expWeekends[i], 6),
     }
@@ -159,7 +160,8 @@ export function normalize(raw: unknown): Project | null {
       id, name: both(s.name, `${i + 1}`), letter: { fi: l.fi.slice(0, 2), en: l.en.slice(0, 2) },
       start: Math.round(num(s.start, 0, 1439, 360)), duration: Math.round(num(s.duration, 60, 1440, 480)),
       unpaidBreak: Math.round(num(s.unpaidBreak, 0, 180, 0)), color: Math.round(num(s.color, 0, 5, i)),
-      need: need.map(n => Math.min(n, max)), max, skills: sk,
+      // openings once had a fewest and a most; now there is one number of places, the most
+      need: o.open === true && Math.max(...need) < max ? need.map(n => (n ? max : 0)) : need.map(n => Math.min(n, max)), max, skills: sk,
     }]
   })
   const ids = new Set(shifts.map(s => s.id))
@@ -170,6 +172,7 @@ export function normalize(raw: unknown): Project | null {
     const mode = ROT.includes(r.mode as RotationMode) ? (r.mode as RotationMode) : 'free'
     return [{
       id, name: str(e.name, 80) || '?', self: e.self === true, hours: e.hours === null ? null : num(e.hours, 0, 60, 38),
+      hoursMax: typeof e.hours === 'number' && typeof e.hoursMax === 'number' && e.hoursMax > e.hours ? num(e.hoursMax, 0, 60, 38) : null,
       skills: arr(e.skills).filter((s): s is string => typeof s === 'string' && skills.includes(s)),
       prefs: Array.from({ length: 7 }, (_, d) => Object.fromEntries(
         Object.entries(obj(arr(e.prefs)[d])).filter(([k, v]) => ids.has(k) && [1, 0, -1, -2].includes(v as number))) as Record<string, Pref>),
