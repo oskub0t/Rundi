@@ -35,6 +35,8 @@ export interface Rotation {
   offset: number | null
 }
 
+export interface OwnHours { start: number; end: number }
+
 export interface Employee {
   id: string
   name: string
@@ -47,6 +49,8 @@ export interface Employee {
   skills: string[]
   /** [weekday][shiftId]; missing = 0 */
   prefs: Record<string, Pref>[]
+  /** [weekday] a standing agreement to work these hours that day, whatever the shifts are; minutes, end may pass midnight */
+  own: (OwnHours | null)[]
   rotation: Rotation
   absences: Absence[]
 }
@@ -106,4 +110,4 @@ export type IssueKind =
   | 'absence' | 'cannot'
 export interface Issue { kind: IssueKind; employeeId: string; date: ISODate; value: number }
 
-export interface Gap { date: ISODate; shiftId: string; missing: number; skill?: string }
+export interface Gap { date: ISODate; shiftId: string; missing: number; skill?: string; /** only this part of the shift, minutes of the day */ from?: number; to?: number }

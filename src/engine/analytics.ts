@@ -1,5 +1,5 @@
 import type { Gap, Issue, Project } from './types'
-import { compile, counts, findGaps, HISTORY, rowIssues, toRow, whyNot, type Ctx, type Reason } from './rules'
+import { compile, coverage, findGaps, HISTORY, presence, rowIssues, sliceOf, timesOf, toRow, whyNot, type Ctx, type Reason } from './rules'
 import { fromDay, toDay } from './dates'
 
 export interface PersonStats {
@@ -21,6 +21,8 @@ export interface PersonStats {
 }
 export interface Analytics {
   ctx: Ctx; rows: Int8Array[]
+  /** people present, slice by slice; see coverage() */
+  cover: Int16Array
   needed: number; filled: number
   issues: Issue[]; gaps: Gap[]
   /** shifts with more people than their upper limit */
@@ -28,6 +30,7 @@ export interface Analytics {
   people: PersonStats[]
   /** [weekday][hour] average people at work and needed */
   onDuty: number[][]; wanted: number[][]
+  /** have = people there throughout the shift, or the busiest moment when that is too many */
   daily: { date: string; need: number[]; max: number[]; have: number[] }[]
   /** capacity: planned hours as a share of the hours at the most people per shift, 0–1; null where nothing is open */
   utilization: { total: number | null; byDay: (number | null)[]; byShift: (number | null)[]; cells: (number | null)[][]; byWeek: (number | null)[]; empty: number }
@@ -48,17 +51,19 @@ export const evenness = (have: number[], want: number[]): number => {
 
 export function analyse(p: Project): Analytics {
   const c = compile(p), rows = p.employees.map((_, e) => toRow(c, e))
-  const n = counts(c, rows), S = c.S
+  const cover = coverage(c, rows), S = c.S, seen = Array.from({ length: c.days * S }, (_, k) => presence(c, cover, k))
+  // people there, averaged over the length of the shift
+  const n = seen.map(([lo, hi], k) => (lo === hi ? lo : c.slices[k % S].reduce((x, q, i) => x + q.share * cover[sliceOf(c, k) + i], 0)))
   const issues = rows.flatMap((r, e) => rowIssues(c, e, r))
   let needed = 0, filled = 0
-  for (let k = 0; k < n.length; k++) { needed += c.need[k]; filled += Math.min(n[k], c.need[k]) }
+  for (let k = 0; k < n.length; k++) { needed += c.need[k]; filled += Math.min(seen[k][0], c.need[k]) }
 
   const daily: Analytics['daily'] = []
   for (let d = 0; d < c.days; d++) {
     const range = [...Array(S).keys()]
     daily.push({
       date: fromDay(c.day0 + d),
-      need: range.map(s => c.need[d * S + s]), max: range.map(s => c.max[d * S + s]), have: range.map(s => n[d * S + s]),
+      need: range.map(s => c.need[d * S + s]), max: range.map(s => c.max[d * S + s]), have: range.map(s => { const [lo, hi] = seen[d * S + s]; return hi > c.max[d * S + s] ? hi : lo }),
     })
   }
 
@@ -66,14 +71,17 @@ export function analyse(p: Project): Analytics {
 
   const grid = () => Array.from({ length: 7 }, () => Array<number>(24).fill(0))
   const onDuty = grid(), wanted = grid()
-  for (let d = 0; d < c.days; d++) for (let s = 0; s < S; s++) {
-    for (let h = 0; h < 48; h++) {
-      const part = Math.max(0, Math.min(c.end[s], (h + 1) * 60) - Math.max(c.start[s], h * 60)) / 60 / p.weeks
-      if (!part) continue
-      const wd = (d + (h >= 24 ? 1 : 0)) % 7
-      onDuty[wd][h % 24] += part * n[d * S + s]
-      wanted[wd][h % 24] += part * c.need[d * S + s]
+  const hourly = (d: number, x: { start: number; end: number }, add: (wd: number, h: number, part: number) => void) => {
+    for (let h = 0; h < 72; h++) {
+      const part = Math.max(0, Math.min(x.end, (h + 1) * 60) - Math.max(x.start, h * 60)) / 60 / p.weeks
+      if (part) add((d + ((h / 24) | 0)) % 7, h % 24, part)
     }
+  }
+  for (let d = 0; d < c.days; d++) {
+    rows.forEach((r, e) => { const s = r[d + HISTORY]; if (s >= 0) hourly(d, timesOf(c, e, d, s), (wd, h, part) => { onDuty[wd][h] += part }) })
+    const today = grid()
+    for (let s = 0; s < S; s++) hourly(d, c.std[s], (wd, h, part) => { const v = part * c.need[d * S + s]; today[wd][h] = p.open ? Math.max(today[wd][h], v) : today[wd][h] + v })
+    today.forEach((x, wd) => x.forEach((v, h) => { wanted[wd][h] += v }))
   }
 
   let empty = 0
@@ -82,7 +90,7 @@ export function analyse(p: Project): Analytics {
   for (let d = 0; d < c.days; d++) for (let s = 0; s < S; s++) {
     const k = d * S + s
     if (c.max[k]) { used[s][d % 7] += n[k] * c.paid[s]; full[s][d % 7] += c.max[k] * c.paid[s] }
-    if (c.max[k]) { const w = (d / 7) | 0; usedW[w] += n[k] * c.paid[s]; fullW[w] += c.max[k] * c.paid[s]; empty += Math.max(0, c.max[k] - n[k]) }
+    if (c.max[k]) { const w = (d / 7) | 0; usedW[w] += n[k] * c.paid[s]; fullW[w] += c.max[k] * c.paid[s]; empty += Math.max(0, c.max[k] - seen[k][0]) }
   }
   const sum = (x: number[]) => x.reduce((a, b) => a + b, 0), ratio = (u: number, f: number) => (f ? u / f : null)
   const utilization: Analytics['utilization'] = {
@@ -112,14 +120,15 @@ export function analyse(p: Project): Analytics {
       }
       if (s < 0) continue
       if (d >= 0) {
-        shifts[s]++; hours += c.paid[s]; weekPlanned[(d / 7) | 0] += c.paid[s]
-        if (c.night[s]) nights++
+        const x = timesOf(c, i, k, s)
+        shifts[s]++; hours += x.paid; weekPlanned[(d / 7) | 0] += x.paid
+        if (x.night) nights++
         if (d % 7 >= 5) weekends++
         const v = c.pref[i][d * S + s]
         if (v > 0) pref++; else if (v < 0) avoided++; else neutral++
         longest = Math.max(longest, run)
         if (last >= 0) {
-          const rest = (k * 1440 + c.start[s] - lastI * 1440 - c.end[last]) / 60
+          const rest = (k * 1440 + x.start - lastI * 1440 - timesOf(c, i, lastI, last).end) / 60
           shortest = Math.min(shortest ?? Infinity, rest)
           if (rest < 11) quick++
           if (k - lastI === 2) lone++
@@ -164,7 +173,7 @@ export function analyse(p: Project): Analytics {
   const team = (k: number) => { const r = refs.filter(x => x.length).map(x => x[k]); return ratio(sum(r.map(x => x.have)), sum(r.map(x => x.want))) }
   const good = people.reduce((a, x) => a + x.preferred + x.neutral, 0), all = people.reduce((a, x) => a + x.total, 0)
   return {
-    ctx: c, rows, needed, filled, issues, over, gaps: findGaps(c, rows), people, onDuty, wanted, daily, utilization,
+    ctx: c, rows, cover, needed, filled, issues, over, gaps: findGaps(c, rows), people, onDuty, wanted, daily, utilization,
     staffUse: { total: team(p.weeks), byWeek: Array.from({ length: p.weeks }, (_, w) => team(w)) },
     prefScore: all ? good / all : null,
     fairness: { hours: fh, nights: fn, weekends: fw, score: Math.round((fh + fn + fw) / 3) },

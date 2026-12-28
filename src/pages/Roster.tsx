@@ -1,10 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Lang, Project } from '../engine/types'
 import { candidates, type Analytics } from '../engine/analytics'
-import { HISTORY, whyNot } from '../engine/rules'
+import { crowded, eachHit, HISTORY, sliceOf, timesOf, whyNot } from '../engine/rules'
 import { daysOf } from '../engine/model'
 import { holidayOn, isoWeek, toDay, todayISO, weekday } from '../engine/dates'
-import { clock, fmtDate, fmtNum, fmtRange, fmtSigned, reasonText, type T } from '../i18n'
+import { clock, fmtDate, fmtNum, fmtRange, fmtSigned, hours, reasonText, type T } from '../i18n'
+import { HoursMark } from './parts'
 import { redo, undo, update } from '../store'
 import { Dialog, Icon, Segmented } from '../ui/ui'
 import { Planning, usualTime } from './Planning'
@@ -44,7 +45,7 @@ export function Roster({ p, a, t, lang, onExport, canUndo, canRedo, autoPlan, on
   const shown = weekly ? days.slice(w * 7, w * 7 + 7) : days
   const first = weekly ? w * 7 : 0
   const planned = Object.values(p.assignments).some(m => Object.keys(m).length > 0)
-  const open = a.gaps.filter(g => !g.skill).reduce((n, g) => n + g.missing, 0)
+  const open = a.needed - a.filled
   const issueAt = useMemo(() => {
     const m = new Map<string, string>()
     for (const i of a.issues) m.set(`${i.employeeId}|${i.date}`, [m.get(`${i.employeeId}|${i.date}`), t.issue[i.kind]].filter(Boolean).join(', '))
@@ -157,7 +158,7 @@ export function Roster({ p, a, t, lang, onExport, canUndo, canRedo, autoPlan, on
         <div className="findings">
           {a.gaps.length > 0 && <Findings title={t.gapsTitle} t={t} rows={a.gaps.map(g => {
             const s = p.shifts.find(x => x.id === g.shiftId)!
-            return { key: g.date + g.shiftId + (g.skill ?? ''), iso: g.date, main: s.name[lang], extra: g.skill ? t.missingSkill(g.missing, g.skill) : t.missing(g.missing) }
+            return { key: g.date + g.shiftId + (g.skill ?? '') + (g.from ?? ''), iso: g.date, main: s.name[lang] + (g.from === undefined ? '' : ` ${hours({ start: g.from, end: g.to! })}`), extra: g.skill ? t.missingSkill(g.missing, g.skill) : t.missing(g.missing) }
           })} lang={lang} onPick={setDay} after={open > 0 && <button type="button" className="btn" onClick={() => setPlanning(20_000)}>{t.longer}</button>} />}
           {a.over.length > 0 && <Findings title={t.overTitle} t={t} rows={a.over.map(g => ({ key: g.date + g.shiftId, iso: g.date, main: p.shifts.find(x => x.id === g.shiftId)!.name[lang], extra: t.tooMany(g.extra) }))} lang={lang} onPick={setDay} />}
           {a.issues.length > 0 && <Findings title={t.issuesTitle} t={t} rows={a.issues.map((i, k) => ({ key: String(k), iso: i.date, main: p.employees.find(e => e.id === i.employeeId)!.name, extra: t.issue[i.kind] }))} lang={lang} onPick={setDay} />}
@@ -187,13 +188,14 @@ const Row = memo(function Row({ r, p, a, days, first, t, lang, locks, issueAt, a
         const d = toDay(iso), wd = weekday(d), hol = holidayOn(d)?.[lang], s = p.shifts.find(q => q.id === row[iso])
         const away = a.ctx.absent[r][first + c], key = `${e.id}|${iso}`, bad = issueAt.get(key), lock = locks.has(key)
         const abs = away ? e.absences.find(q => q.from <= iso && q.to >= iso && (q.type === 'wish') === (away === 2)) : undefined
-        const word = s ? s.name[lang] : abs ? t.abs[abs.type] : t.off
+        const own = s ? a.ctx.own[r]?.[wd] : null, h = own && p.shifts[own.s] === s ? own : null
+        const word = s ? (h ? `${s.name[lang]} ${hours(h)}` : s.name[lang]) : abs ? t.abs[abs.type] : t.off
         return (
           <td key={iso} role="gridcell" className={cls(wd, hol)}>
             <button type="button" data-r={r} data-c={c} tabIndex={c === activeCol ? 0 : -1}
               className={`cell ${s ? `lid tint-${s.color}` : ''} ${away === 1 ? 'away' : away === 2 ? 'wish' : ''} ${bad ? 'broken' : ''} ${lock ? 'locked' : ''}`}
               aria-label={`${e.name}, ${fmtDate(lang, iso)}: ${word}${lock ? `, ${t.locked}` : ''}${bad ? `, ${bad}` : ''}`}
-              data-tip={bad ?? (abs ? t.abs[abs.type] : undefined)}>{s?.letter[lang]}</button>
+              data-tip={bad ?? (abs ? t.abs[abs.type] : undefined) ?? (h ? word : undefined)}>{h ? <HoursMark h={h} /> : s?.letter[lang]}</button>
           </td>
         )
       })}
@@ -225,11 +227,11 @@ function CellMenu({ id, iso, rect, p, a, t, lang, locked, onClose }: { id: strin
       <p className="quiet">{fmtDate(lang, iso, true)}</p>
       <div className="choices">
         {p.shifts.map((s, i) => {
-          const why = now === s.id ? null : whyNot(a.ctx, e, a.rows[e], d, i, true), full = now !== s.id && a.daily[d].have[i] >= a.daily[d].max[i], pref = a.ctx.pref[e][d * a.ctx.S + i]
+          const why = now === s.id ? null : whyNot(a.ctx, e, a.rows[e], d, i, true), full = now !== s.id && crowded(a.ctx, a.cover, e, a.rows[e], d, i), pref = a.ctx.pref[e][d * a.ctx.S + i]
           return (
             <button key={s.id} type="button" className="choice" aria-pressed={now === s.id} onClick={() => pick(s.id)}>
               <span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span>
-              <span>{s.name[lang]} <span className="num quiet">{clock(s.start)}–{clock(s.start + s.duration)}</span>
+              <span>{s.name[lang]} <span className="num quiet">{hours(timesOf(a.ctx, e, d, i))}</span>
                 {why || full ? <span className="note bad"><Icon name="alert" />{why ? reasonText(t, why) : t.full}</span> : pref === 1 || pref === -1 ? <span className="note">{t.pref[pref]}</span> : null}
               </span>
               {now === s.id && <Icon name="check" />}
@@ -250,13 +252,21 @@ function DayPanel({ iso, p, a, t, lang, onClose }: { iso: string; p: Project; a:
     <Dialog title={title[0].toUpperCase() + title.slice(1)} onClose={onClose} className="day-panel">
       {hol && <p>{hol}</p>}
       {p.shifts.map((s, i) => {
-        const on = p.employees.filter((_, e) => a.rows[e][d + HISTORY] === i), short = day.have[i] < day.need[i]
+        const at = d * a.ctx.S + i, on = p.employees.flatMap((x, e) => {
+          const now = a.rows[e][d + HISTORY], own = now >= 0 ? timesOf(a.ctx, e, d, now) : null
+          if (!own || (own === a.ctx.std[now] && now !== i)) return []
+          let here = false
+          eachHit(a.ctx, e, d, now, cell => { if (cell === at) here = true })
+          return here ? [own === a.ctx.std[now] ? x.name : `${x.name} ${hours(own)}`] : []
+        }), short = day.have[i] < day.need[i]
+        const parts = a.gaps.filter(g => g.date === iso && g.shiftId === s.id && !g.skill && g.from !== undefined), full = short && a.ctx.slices[i].some((_, q) => a.cover[sliceOf(a.ctx, at) + q] >= day.max[i])
         const skill = a.gaps.find(g => g.date === iso && g.shiftId === s.id && g.skill)
-        const c = short ? candidates(a, iso, s.id) : null
+        const c = short && !full ? candidates(a, iso, s.id) : null
         return (
           <section key={s.id} className="day-shift">
             <h3><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span>{s.name[lang]} <span className="num quiet">{clock(s.start)}–{clock(s.start + s.duration)}</span><span className={`num count ${short || day.have[i] > day.max[i] ? 'bad' : ''}`}>{day.have[i]} <span className="quiet">({day.need[i] === day.max[i] ? day.need[i] : `${day.need[i]}–${day.max[i]}`})</span></span></h3>
-            {on.length > 0 && <p>{on.map(e => e.name).join(', ')}</p>}
+            {on.length > 0 && <p>{on.join(', ')}</p>}
+            {parts.length > 0 && <p className="note bad"><Icon name="alert" />{parts.map(g => `${hours({ start: g.from!, end: g.to! })} ${t.missing(g.missing)}`).join(', ')}</p>}
             {skill && <p className="note bad"><Icon name="alert" />{t.missingSkill(skill.missing, skill.skill!)}</p>}
             {c && (c.can.length ? (
               <>

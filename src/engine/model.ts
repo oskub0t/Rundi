@@ -1,6 +1,6 @@
 import type { Absence, AbsenceType, Assignments, Balance, Employee, Pref, Project, Rotation, RotationMode, Rules, Shift, WeightKey, Weights } from './types'
 import { addDays, fromDay, isISO, mondayOf, toDay, todayISO } from './dates'
-import { compile, HISTORY, paidHours, toRow, isNight } from './rules'
+import { compile, HISTORY, paidHours, placeHours, timesOf, toRow } from './rules'
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -17,7 +17,7 @@ export const defaultShifts = (): Shift[] => [
 ]
 
 export const newEmployee = (name: string, self = false, hours: number | null = 38): Employee => ({
-  id: uid(), name, self, hours, hoursMax: null, skills: [], prefs: Array.from({ length: 7 }, () => ({})),
+  id: uid(), name, self, hours, hoursMax: null, skills: [], prefs: Array.from({ length: 7 }, () => ({})), own: Array(7).fill(null),
   rotation: { mode: 'free', pattern: [], offset: null }, absences: [],
 })
 
@@ -87,7 +87,7 @@ export function capacity(p: Project) {
   const c = compile(p)
   let need = 0, most = 0
   const agreed = c.contract.reduce((a, b) => a + b, 0)
-  for (let d = 0; d < c.days; d++) for (let s = 0; s < c.S; s++) { need += c.need[d * c.S + s] * c.paid[s]; most += c.max[d * c.S + s] * c.paid[s] }
+  for (let d = 0; d < c.days; d++) { need += placeHours(c, c.need, d); most += placeHours(c, c.max, d) }
   const have = c.able.reduce((a, b) => a + b, 0)
   return { need: need / p.weeks, most: most / p.weeks, have: have / p.weeks, agreed: agreed / p.weeks, slots: c.need.reduce((a, b) => a + b, 0) }
 }
@@ -105,8 +105,9 @@ export function nextPeriod(p: Project): Project {
     for (let d = 0; d < c.days; d++) {
       const s = row[d + HISTORY]
       if (s < 0) continue
-      hours += paidHours(p.shifts[s])
-      if (isNight(p.shifts[s])) nights++
+      const x = timesOf(c, i, d, s)
+      hours += x.paid
+      if (x.night) nights++
       if (d % 7 >= 5) weekends++
     }
     const clamp = (x: number, m: number) => Math.round(Math.max(-m, Math.min(m, x)) * 10) / 10
@@ -176,6 +177,10 @@ export function normalize(raw: unknown): Project | null {
       skills: arr(e.skills).filter((s): s is string => typeof s === 'string' && skills.includes(s)),
       prefs: Array.from({ length: 7 }, (_, d) => Object.fromEntries(
         Object.entries(obj(arr(e.prefs)[d])).filter(([k, v]) => ids.has(k) && [1, 0, -1, -2].includes(v as number))) as Record<string, Pref>),
+      own: Array.from({ length: 7 }, (_, d) => {
+        const h = obj(arr(e.own)[d]), start = Math.round(num(h.start, 0, 1439, -1)), end = Math.round(num(h.end, 0, 2879, -1))
+        return start >= 0 && end > start && end - start <= 1440 ? { start, end } : null
+      }),
       rotation: {
         mode, pattern: arr(r.pattern).slice(0, 84).map(x => (typeof x === 'string' && ids.has(x) ? x : '')),
         offset: typeof r.offset === 'number' && Number.isInteger(r.offset) ? r.offset : null,

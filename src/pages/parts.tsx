@@ -1,11 +1,12 @@
 /** Pieces shared by the first-time setup and the everyday pages, so both look and work the same. */
-import { useState, type ReactNode } from 'react'
-import type { AbsenceType, Employee, Lang, Pref, Project, Shift } from '../engine/types'
+import { useState } from 'react'
+import type { AbsenceType, Employee, Lang, OwnHours, Project, Shift } from '../engine/types'
 import { ABSENCES, capacity, draftProject, newEmployee, normalize, uid } from '../engine/model'
+import { ownShift } from '../engine/rules'
 import { addDays, isoWeek, mondayOf, todayISO } from '../engine/dates'
-import { clock, fmtDate, fmtNum, fmtRange, type T } from '../i18n'
+import { clock, fmtDate, fmtNum, fmtRange, hours, short, type T } from '../i18n'
 import { update } from '../store'
-import { Dialog, Icon, More, NumberField, Segmented } from '../ui/ui'
+import { Dialog, Icon, NumberField, Segmented } from '../ui/ui'
 
 type P = { p: Project; t: T; lang: Lang }
 export const editShift = (id: string, fn: (s: Shift) => void, tag = '') => update(d => { const s = d.shifts.find(x => x.id === id); if (s) fn(s) }, tag && `${tag}:${id}`)
@@ -104,77 +105,66 @@ export function AddPeople({ p, t, onAdded }: { p: Project; t: T; onAdded?: (e: E
 export type Edit = (fn: (x: Employee) => void, tag?: string) => void
 export const editPerson = (id: string): Edit => (fn, tag = '') => update(d => { const x = d.employees.find(q => q.id === id); if (x) fn(x) }, tag && `${tag}:${id}`)
 
-const NEXT: Record<string, Pref> = { '0': 1, '1': -1, '-1': -2, '-2': 0 }
+/** What a tap on the week grid sets; tapping again takes it away. */
+export type Brush = -2 | 1 | -1 | 'own'
+const BRUSHES: Brush[] = [-2, 1, -1, 'own']
 const MARK: Record<string, string> = { '1': '+', '0': '', '-1': '−', '-2': '×' }
 
-/** Turning a whole shift or weekday off and on, on top of the finer per-cell wishes. */
-export function Suits({ e, p, t, lang, edit }: { e: Employee; p: Project; t: T; lang: Lang; edit: Edit }) {
-  const ids = p.shifts.map(s => s.id), days = [0, 1, 2, 3, 4, 5, 6]
-  const no = (d: number, s: string) => e.prefs[d][s] === -2
-  const shiftOff = new Set(ids.filter(s => days.every(d => no(d, s)))), dayOff = new Set(days.filter(d => ids.every(s => no(d, s))))
-  const flip = (cells: [number, string][], on: boolean, keep: (d: number, s: string) => boolean) => edit(x => cells.forEach(([d, s]) => {
-    if (!on) x.prefs[d][s] = -2; else if (!keep(d, s) && x.prefs[d][s] === -2) delete x.prefs[d][s]
-  }))
-  const chip = (key: string | number, text: ReactNode, on: boolean, last: boolean, toggle: () => void) => (
-    <label key={key} className="chip"><input type="checkbox" checked={on} disabled={on && last} onChange={toggle} /><span>{text}</span></label>
-  )
-  // a day when nothing is open is not worth asking about
-  const shown = days.filter(d => p.shifts.some(s => s.need[d] > 0)), left = shown.filter(d => !dayOff.has(d)).length
+export function Palette({ brush, onChange, t }: { brush: Brush; onChange: (b: Brush) => void; t: T }) {
   return (
     <>
-      {ids.length > 1 && <fieldset className="checks"><legend>{t.canDo}</legend>{p.shifts.map(s => chip(s.id, s.name[lang], !shiftOff.has(s.id), ids.length - shiftOff.size === 1,
-        () => flip(days.map(d => [d, s.id]), shiftOff.has(s.id), d => dayOff.has(d))))}</fieldset>}
-      <fieldset className="checks days"><legend>{t.canDays}</legend>{shown.map(d => chip(d, <><span aria-hidden="true">{t.weekdays[d]}</span><span className="visually-hidden">{t.weekdaysLong[d]}</span></>, !dayOff.has(d), left === 1,
-        () => flip(ids.map(s => [d, s]), dayOff.has(d), (_, s) => shiftOff.has(s))))}</fieldset>
+      <p className="quiet small">{t.brushHint}</p>
+      <div className="palette" role="group" aria-label={t.prefsTitle}>{BRUSHES.map(b => (
+        <button key={b} type="button" aria-pressed={b === brush} onClick={() => onChange(b)}><span className={`pref p${b}`} aria-hidden="true">{b === 'own' ? <Icon name="clock" /> : MARK[b]}</span>{b === 'own' ? t.ownHours : t.pref[b]}</button>
+      ))}</div>
     </>
   )
 }
 
-export function Wishes({ e, p, t, lang, edit }: { e: Employee; p: Project; t: T; lang: Lang; edit: Edit }) {
-  const pref = (d: number, sid: string): Pref => e.prefs[d][sid] ?? 0
-  const cycle = (cells: [number, string][]) => {
-    const v = NEXT[String(pref(...cells[0]))]
-    edit(x => cells.forEach(([d, s]) => { if (v) x.prefs[d][s] = v; else delete x.prefs[d][s] }))
-  }
-  const week = [0, 1, 2, 3, 4, 5, 6]
+/** One person's normal week: what suits, and any day with hours of their own. */
+export function Week({ e, p, t, lang, brush }: P & { e: Employee; brush: Brush }) {
+  const edit = editPerson(e.id), week = [0, 1, 2, 3, 4, 5, 6]
+  const days = week.filter(d => e.own[d] || p.shifts.some(s => s.need[d] > 0)) // closed days are not worth asking about
+  const paint = (cells: [number, Shift][]) => edit(x => {
+    if (brush === 'own') {
+      const some = [...new Map(cells).entries()], off = some.every(([d]) => x.own[d])
+      some.forEach(([d, s]) => { if (off) x.own[d] = null; else x.own[d] ??= { start: s.start, end: s.start + s.duration } })
+      return
+    }
+    const off = cells.every(([d, s]) => !x.own[d] && x.prefs[d][s.id] === brush)
+    cells.forEach(([d, s]) => { x.own[d] = null; if (off) delete x.prefs[d][s.id]; else x.prefs[d][s.id] = brush })
+  })
+  const setOwn = (d: number, start: number, to: number) => edit(x => { x.own[d] = { start, end: to % 1440 <= start ? (to % 1440) + 1440 : to % 1440 } }, `own${d}`)
   return (
-    <>
-      <p className="quiet">{t.prefsHint}</p>
-      <table className="prefs">
-        <thead><tr><td />{week.map(d => <th key={d} scope="col"><button type="button" aria-label={t.weekdaysLong[d]} onClick={() => cycle(p.shifts.map(s => [d, s.id]))}>{t.weekdays[d]}</button></th>)}</tr></thead>
+    <div className="week">
+      <table className="prefs" aria-label={`${e.name}: ${t.prefsTitle}`}>
+        <thead><tr><td />{days.map(d => <th key={d} scope="col"><button type="button" aria-label={t.weekdaysLong[d]} onClick={() => paint(p.shifts.filter(s => s.need[d] > 0).map(s => [d, s] as [number, Shift]).reverse())}>{t.weekdays[d]}</button></th>)}</tr></thead>
         <tbody>
-          {p.shifts.map(s => (
+          {p.shifts.map((s, i) => (
             <tr key={s.id}>
-              <th scope="row"><button type="button" onClick={() => cycle(week.map(d => [d, s.id]))}><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span><span className="pref-name">{s.name[lang]}</span></button></th>
-              {week.map(d => { const v = pref(d, s.id); return <td key={d}><button type="button" className={`pref p${v}`} aria-label={`${t.weekdaysLong[d]}, ${s.name[lang]}: ${t.pref[v]}`} onClick={() => cycle([[d, s.id]])}>{MARK[v]}</button></td> })}
+              <th scope="row"><button type="button" aria-label={s.name[lang]} onClick={() => paint(days.map(d => [d, s]))}><span className={`lid tint-${s.color}`} aria-hidden="true">{s.letter[lang]}</span><span className="pref-name">{s.name[lang]}</span></button></th>
+              {days.map(d => {
+                const h = e.own[d], v = e.prefs[d][s.id] ?? 0, main = h && ownShift(p, d, h) === i, part = h && s.need[d] > 0 && h.start < s.start + s.duration && h.end > s.start
+                return <td key={d}><button type="button" className={`pref ${h ? (part ? 'pown' : 'pidle') : `p${v}`}`} aria-label={`${t.weekdaysLong[d]}, ${s.name[lang]}: ${h ? `${t.ownHours} ${hours(h)}` : t.pref[v]}`} onClick={() => paint([[d, s]])}>{h ? main && <HoursMark h={h} /> : MARK[v]}</button></td>
+              })}
             </tr>
           ))}
         </tbody>
       </table>
-      <ul className="legend">{[1, 0, -1, -2].map(v => <li key={v}><span className={`pref p${v}`} aria-hidden="true">{MARK[v]}</span>{t.pref[v]}</li>)}</ul>
-    </>
+      {week.map(d => { const h = e.own[d]; return h && (
+        <div key={d} className="own-row" role="group" aria-label={`${t.ownHours}, ${t.weekdaysLong[d]}`}>
+          <b>{t.weekdaysLong[d]}</b>
+          <TimeSelect label={t.timeFrom} value={h.start} onChange={m => setOwn(d, m, h.end)} />
+          <TimeSelect label={t.timeTo} note={h.end > 1440 ? t.nextDayMark : undefined} value={h.end} onChange={m => setOwn(d, h.start, m)} />
+          <button type="button" className="ghost square" aria-label={`${t.remove}: ${t.ownHours}, ${t.weekdaysLong[d]}`} onClick={() => edit(x => { x.own[d] = null })}><Icon name="close" /></button>
+          {ownShift(p, d, h) < 0 && <p className="bad small" role="status">{t.ownOutside}</p>}
+        </div>
+      ) })}
+    </div>
   )
 }
-
-/** One line about a person's availability that opens the choices. */
-export function SuitsLine({ e, p, t, lang }: P & { e: Employee }) {
-  const [open, setOpen] = useState(false), days = [0, 1, 2, 3, 4, 5, 6]
-  const no = (d: number, s: Shift) => e.prefs[d][s.id] === -2
-  const offShifts = p.shifts.filter(s => days.every(d => no(d, s))), offDays = days.filter(d => p.shifts.some(s => s.need[d] > 0) && p.shifts.every(s => no(d, s)))
-  const finer = days.some(d => p.shifts.some(s => { const v = e.prefs[d][s.id] ?? 0; return v === 1 || v === -1 || (v === -2 && !offShifts.includes(s) && !p.shifts.every(q => no(d, q))) }))
-  const off = [...offShifts.map(s => s.name[lang]), ...offDays.map(d => t.weekdays[d])]
-  const parts = [off.length ? t.notSuits(off.join(', ')) : '', finer ? t.hasWishes : ''].filter(Boolean)
-  return (
-    <>
-      <button type="button" className="suits" aria-label={`${e.name}: ${t.suits} ${parts.join(', ') || t.allSuits}`} onClick={() => setOpen(true)}><span className="suits-now">{parts.join(', ') || t.allSuits}</span><span className="suits-edit">{t.change}</span></button>
-      {open && <Dialog title={e.name} onClose={() => setOpen(false)}>
-        <Suits e={e} p={p} t={t} lang={lang} edit={editPerson(e.id)} />
-        <More title={t.wishesTitle}><Wishes e={e} p={p} t={t} lang={lang} edit={editPerson(e.id)} /></More>
-        <div className="dialog-actions"><button type="button" className="btn primary" onClick={() => setOpen(false)}>{t.done}</button></div>
-      </Dialog>}
-    </>
-  )
-}
+/** Own hours in a cell too narrow for one line. */
+export const HoursMark = ({ h }: { h: OwnHours }) => <span className="hours-mark num"><span>{short(h.start)}</span><span>{short(h.end)}</span></span>
 
 /** Shifts or appointments. Switching starts the hours over, so it is only asked in the setup. */
 export function Kind({ p, t }: { p: Project; t: T }) {
@@ -182,7 +172,7 @@ export function Kind({ p, t }: { p: Project; t: T }) {
     <div className="ask"><p><b>{t.kind}</b></p>
       <Segmented label={t.kind} value={p.open ? 1 : 0} options={[[0, t.kindShifts], [1, t.kindOpen]] as const} onChange={v => update(d => {
         const { shifts, open, self, share } = draftProject(d.name, !!v)
-        Object.assign(d, { shifts, open, self, share }); d.employees.forEach(e => { e.self = self; e.hours = share ? null : e.hours ?? 38; e.prefs = e.prefs.map(() => ({})) })
+        Object.assign(d, { shifts, open, self, share }); d.employees.forEach(e => { e.self = self; e.hours = share ? null : e.hours ?? 38; e.prefs = e.prefs.map(() => ({})); e.own = Array(7).fill(null) })
       })} />
       <p className="quiet small">{p.open ? t.kindHint.open : t.kindHint.shifts}</p></div>
   )

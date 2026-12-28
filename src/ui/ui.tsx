@@ -5,7 +5,7 @@ const PATHS = {
   undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', redo: 'm15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6 6 18',
   left: 'm14.5 6-6 6 6 6', right: 'm9.5 6 6 6-6 6', down: 'm6 9.5 6 6 6-6', check: 'm5 12.5 4.5 4.5L19 7.5',
-  minus: 'M6 12h12', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', sheet: 'M5 4h14v16H5zM5 9.5h14M5 14.5h14M10.5 9.5V20',
+  clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4.5l3 1.8', minus: 'M6 12h12', print: 'M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z', sheet: 'M5 4h14v16H5zM5 9.5h14M5 14.5h14M10.5 9.5V20',
   theme: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', trash: 'M5 7h14M10 7V4.5h4V7M7 7l.8 13h8.4L17 7', alert: 'M12 4 2.8 20h18.4zM12 10v4.5M12 17.2v.3',
   menu: 'M4 7h16M4 12h16M4 17h16', roster: 'M4 5h16v15H4zM4 10h16M9.3 10v10M14.6 10v10', team: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.4-4 2.8-6 6.5-6s6.1 2 6.5 6M16 4.5a3.3 3.3 0 0 1 0 6.3M18 14.5c2 .8 3.2 2.6 3.5 5.5',
   shifts: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2', settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', analytics: 'M4 20h16M7 20v-7M12 20V5M17 20v-10',

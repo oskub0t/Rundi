@@ -3,11 +3,12 @@ import type { Lang, Project } from '../engine/types'
 import type { T } from '../i18n'
 import { removeCurrent, update } from '../store'
 import { Dialog, Icon, NumberField, Segmented } from '../ui/ui'
-import { AddPeople, AddShift, Crew, Hours, Kind, SuitsLine, Enough, PeriodFields, ShiftFields, TimeOffList } from './parts'
+import { AddPeople, AddShift, Crew, Hours, Kind, Palette, Week, type Brush, Enough, PeriodFields, ShiftFields, TimeOffList } from './parts'
 
 /** Three questions, one screen each. Everything else has a sensible default and lives in Settings. */
 export function Setup({ p, step, t, lang, onDone }: { p: Project; step: number; t: T; lang: Lang; onDone: () => void }) {
   const [asking, setAsking] = useState(false)
+  const [brush, setBrush] = useState<Brush>(-2)
   const head = useRef<HTMLHeadingElement>(null), first = useRef(true)
   useEffect(() => { if (first.current) { first.current = false; return } scrollTo(0, 0); head.current?.focus({ preventScroll: true }) }, [step])
   const go = (n: number) => update(d => { d.setup = n })
@@ -33,14 +34,17 @@ export function Setup({ p, step, t, lang, onDone }: { p: Project; step: number; 
           <AddPeople p={p} t={t} />
           {p.employees.length > 0 && (
             <>
+              <div className="weeks-list">
+              <Palette brush={brush} onChange={setBrush} t={t} />
               <ul className="crew" aria-label={t.teamTitle}>
                 {p.employees.map(e => (
                   <li key={e.id}><span className="crew-name">{e.name}</span>
                     {e.hours !== null && <NumberField hideLabel label={`${e.name}, ${t.hoursWeek}`} unit={t.perWeek} max={60} step={0.5} value={e.hours} onChange={n => update(d => { const x = d.employees.find(q => q.id === e.id)!; x.hours = n; if ((x.hoursMax ?? 0) <= n) x.hoursMax = null }, `h${e.id}`)} />}
                     <button type="button" className="ghost square" aria-label={`${t.remove}: ${e.name}`} onClick={() => update(d => { d.employees = d.employees.filter(x => x.id !== e.id) })}><Icon name="close" /></button>
-                    <SuitsLine e={e} p={p} t={t} lang={lang} /></li>
+                    <Week e={e} p={p} t={t} lang={lang} brush={brush} /></li>
                 ))}
               </ul>
+              </div>
               <Hours p={p} t={t} />
               <Enough p={p} t={t} lang={lang} />
             </>

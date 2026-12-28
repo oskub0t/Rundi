@@ -2,15 +2,20 @@
  * One row scanner decides everything: the planner uses its cost, the checker uses its
  * issues, and the "who could take this shift" lookup compares the two. They cannot disagree.
  */
-import type { Employee, Gap, ISODate, Issue, IssueKind, Pref, Project, Shift } from './types'
+import type { Employee, Gap, ISODate, Issue, IssueKind, OwnHours, Pref, Project, Shift } from './types'
 import { fromDay, holidayOn, toDay, weekday } from './dates'
 
 export const HISTORY = 14
 export const HARD = 1e5
+const AGREED = 4000
 const DAY = 1440
 const WEEK = 7 * DAY
 
 export type Blocked = 0 | 1 | 2 | 3 // free, absence, cannot, runs into an absence
+/** When someone is at work: a shift's times, or their own hours that weekday. */
+export interface Times { s: number; start: number; end: number; paid: number; night: boolean; hits: Hit[] }
+/** A shift someone is present for, wholly or partly: cell offset from their own day, and the slices of it they cover. */
+interface Hit { at: number; q: number[]; main: boolean }
 export interface Ctx {
   p: Project
   /** days in the period */
@@ -23,6 +28,14 @@ export interface Ctx {
   end: number[]
   paid: number[]
   night: boolean[]
+  std: Times[]
+  /** [person][weekday] own hours; s is the shift they fall mostly in, -1 when nothing is open then */
+  own: ((Times | null)[] | null)[]
+  /** each shift cut where someone's own hours or an overlapping opening begin or end; share = part of the shift */
+  slices: { from: number; to: number; share: number }[][]
+  sliceAt: number[]
+  /** slices in a day */
+  M: number
   /** shift indexes ordered by start time */
   order: number[]
   rank: number[]
@@ -59,6 +72,16 @@ export const isNight = (s: Pick<Shift, 'start' | 'duration'>) => overlap(s.start
 export const paidHours = (s: Shift) => Math.max(0, s.duration - s.unpaidBreak) / 60
 export const prefOf = (e: Employee, wd: number, shiftId: string): Pref => e.prefs[wd]?.[shiftId] ?? 0
 
+/** The shift a person's own hours mostly fall in that weekday, -1 if none is open. */
+export const ownShift = (p: Project, wd: number, h: OwnHours): number => {
+  let best = -1, most = 0
+  p.shifts.forEach((s, i) => {
+    const o = s.need[wd] > 0 ? Math.min(h.end, s.start + s.duration) - Math.max(h.start, s.start) : 0
+    if (o > most) { most = o; best = i }
+  })
+  return best
+}
+
 export const needOn = (p: Project, day: number, s: Shift): number => Math.min(s.max, wantedOn(p, day, s))
 const wantedOn = (p: Project, day: number, s: Shift): number => {
   const ex = p.exceptions.find(x => toDay(x.date) === day)
@@ -80,6 +103,33 @@ export function compile(p: Project): Ctx {
   const E = p.employees.length
   const start = p.shifts.map(s => s.start), end = p.shifts.map(s => s.start + s.duration)
   const paid = p.shifts.map(paidHours), night = p.shifts.map(isNight)
+  // ---- who is present when ----
+  const ownHours = p.employees.flatMap(e => e.own.filter(h => h !== null))
+  const around = [-1, 0, 1]
+  const clash = p.open && p.shifts.some((_, i) => p.shifts.some((_, j) => j !== i && start[i] < end[j] && start[j] < end[i]))
+  const slices = p.shifts.map((_, s) => {
+    const cuts = [...ownHours, ...(clash ? p.shifts.map((_, j) => ({ start: start[j], end: end[j] })) : [])].flatMap(h => around.flatMap(k => [h.start + k * DAY, h.end + k * DAY]))
+    const at = [...new Set([start[s], end[s], ...cuts.filter(m => m > start[s] && m < end[s])])].sort((a, b) => a - b)
+    return at.slice(1).map((to, i) => ({ from: at[i], to, share: (to - at[i]) / (end[s] - start[s]) }))
+  })
+  const sliceAt = slices.map((_, s) => slices.slice(0, s).reduce((n, x) => n + x.length, 0)), M = slices.reduce((n, x) => n + x.length, 0)
+  const hitsOf = (from: number, to: number, main: number): Hit[] => around.flatMap(k => p.shifts.flatMap((_, s) => {
+    const q = slices[s].flatMap((x, i) => (x.from + k * DAY >= from && x.to + k * DAY <= to ? [i] : [])), mine = k === 0 && s === main
+    return q.length || mine ? [{ at: k * S + s, q, main: mine }] : []
+  }))
+  // Places are shared by all openings, so someone in during two of them takes a place in both.
+  // Overlapping work shifts are staffed separately.
+  const std = p.shifts.map((_, s): Times => ({
+    s, start: start[s], end: end[s], paid: paid[s], night: night[s],
+    hits: clash ? hitsOf(start[s], end[s], s) : [{ at: s, q: slices[s].map((_, i) => i), main: true }],
+  }))
+  const own = p.employees.map(e => (e.own.some(h => h) ? e.own.map((h, wd): Times | null => {
+    if (!h) return null
+    const s = ownShift(p, wd, h), dur = h.end - h.start
+    return { s, start: h.start, end: h.end, paid: (dur - (s >= 0 && dur > 360 ? Math.min(p.shifts[s].unpaidBreak, dur / 2) : 0)) / 60, night: isNight({ start: h.start, duration: dur }), hits: hitsOf(h.start, h.end, s) }
+  }) : null))
+  const hoursIn = (e: number, d: number, s: number) => { const o = own[e]?.[d % 7]; return o && o.s === s ? o.paid : paid[s] }
+
   const order = p.shifts.map((_, i) => i).sort((a, b) => start[a] - start[b])
   const rank = order.reduce<number[]>((r, s, i) => ((r[s] = i), r), [])
   const dow = new Int8Array(N).map((_, i) => weekday(day0 - HISTORY + i))
@@ -96,7 +146,7 @@ export function compile(p: Project): Ctx {
   const FULL_WEEK = 40, FULL_DAYS = 5
   const room: (number[] | null)[] = [], present: number[] = []
 
-  for (const e of p.employees) {
+  for (const [ei, e] of p.employees.entries()) {
     const b = new Uint8Array(days * S), a = new Uint8Array(days + 1), pr = new Int8Array(days * S), lk = new Uint8Array(days)
     let credited = days
     const credit = new Uint8Array(days)
@@ -114,9 +164,9 @@ export function compile(p: Project): Ctx {
       const wd = weekday(day0 + d)
       let nightPull = 0, any = false
       for (let s = 0; s < S; s++) {
-        const v = prefOf(e, wd, p.shifts[s].id)
+        const mine = own[ei]?.[wd], v = mine ? 0 : prefOf(e, wd, p.shifts[s].id)
         pr[d * S + s] = v
-        b[d * S + s] = a[d] === 1 ? 1 : v === -2 ? 2 : a[d + 1] === 1 && end[s] > DAY ? 3 : 0
+        b[d * S + s] = a[d] === 1 ? 1  : v === -2 || (mine && mine.s !== s) ? 2 : a[d + 1] === 1 && (mine ? mine.end : end[s]) > DAY ? 3 : 0
         if (!b[d * S + s]) { any = true; if (night[s]) nightPull = Math.max(nightPull, v > 0 ? 2.5 : v < 0 ? 0.4 : 1) }
       }
       nightDays += nightPull // people who like nights get a larger share, people who avoid them a smaller one
@@ -138,7 +188,7 @@ export function compile(p: Project): Ctx {
       const best = Array.from({ length: 7 }, (_, j) => {
         const d = wk * 7 + j
         let h = 0
-        if (!a[d]) for (let s = 0; s < S; s++) if (max[d * S + s] && !b[d * S + s]) h = Math.max(h, paid[s])
+        if (!a[d]) for (let s = 0; s < S; s++) if (max[d * S + s] && !b[d * S + s]) h = Math.max(h, hoursIn(ei, d, s))
         return h
       }).sort((x, y) => y - x).slice(0, FULL_DAYS).reduce((x, y) => x + y, 0)
       return e.self ? best : Math.min(best, FULL_WEEK, p.rules.maxWeekHours)
@@ -154,7 +204,7 @@ export function compile(p: Project): Ctx {
   // a fixed cycle sets its own hours
   pattern.forEach((pt, i) => {
     if (!pt || !room[i]) return
-    room[i] = room[i]!.map((_, wk) => { let h = 0; for (let d = wk * 7; d < wk * 7 + 7; d++) if (pt[d] >= 0 && !blocked[i][d * S + pt[d]]) h += paid[pt[d]]; return h })
+    room[i] = room[i]!.map((_, wk) => { let h = 0; for (let d = wk * 7; d < wk * 7 + 7; d++) if (pt[d] >= 0 && !blocked[i][d * S + pt[d]]) h += hoursIn(i, d, pt[d]); return h })
     contract[i] = room[i]!.reduce((x, y) => x + y, 0)
   })
   // week by week, whatever is left under the most people per shift is split evenly;
@@ -163,7 +213,7 @@ export function compile(p: Project): Ctx {
   const sharing = room.flatMap((r, i) => (r && !pattern[i] ? [i] : []))
   for (let wk = 0; wk < p.weeks && sharing.length; wk++) {
     let left = 0
-    for (let k = wk * 7 * S; k < (wk + 1) * 7 * S; k++) left += max[k] * paid[k % S]
+    for (let d = wk * 7; d < wk * 7 + 7; d++) left += placeHours({ p, S, start, end, paid }, max, d)
     room.forEach((r, i) => { if (!sharing.includes(i)) left -= r ? r[wk] : contract[i] / p.weeks })
     const order = [...sharing].sort((x, y) => room[x]![wk] - room[y]![wk])
     order.forEach((i, k) => {
@@ -190,7 +240,7 @@ export function compile(p: Project): Ctx {
   const carry = (i: number) => p.carry[p.employees[i].id] ?? { hours: 0, nights: 0, weekends: 0 }
   const range = Array.from({ length: E }, (_, i) => i)
   return {
-    p, days, day0, N, S, start, end, paid, night, order, rank, dow, need, max, blocked, absent, pref, locked, contract, contractMax, weekHours, able, pattern,
+    p, days, day0, N, S, std, own, slices, sliceAt, M, start, end, paid, night, order, rank, dow, need, max, blocked, absent, pref, locked, contract, contractMax, weekHours, able, pattern,
     targetMax: range.map(i => Math.max(0, contractMax[i] - carry(i).hours)),
     target: range.map(i => Math.max(0, contract[i] - carry(i).hours)),
     // zero contract hours = on call: no period cap, only the weekly one. Without set hours: five days a week.
@@ -201,6 +251,17 @@ export function compile(p: Project): Ctx {
     firstStart: S ? Math.min(...start) : 0,
   }
 }
+
+/** Person-hours in one day's numbers; openings that overlap share their places, so shared time counts once. */
+export function placeHours(c: Pick<Ctx, 'p' | 'S' | 'start' | 'end' | 'paid'>, n: Int16Array, d: number): number {
+  const on = Array.from({ length: c.S }, (_, s) => s).filter(s => n[d * c.S + s] > 0)
+  if (!c.p.open || !on.some(i => on.some(j => i !== j && c.start[i] < c.end[j] && c.start[j] < c.end[i]))) return on.reduce((h, s) => h + n[d * c.S + s] * c.paid[s], 0)
+  const at = [...new Set(on.flatMap(s => [c.start[s], c.end[s]]))].sort((a, b) => a - b)
+  return at.slice(1).reduce((h, to, i) => h + ((to - at[i]) / 60) * Math.max(0, ...on.map(s => (c.start[s] <= at[i] && c.end[s] >= to ? n[d * c.S + s] : 0))), 0)
+}
+
+/** Actual times of person e on shift s, i counted from the start of a Monday. */
+export const timesOf = (c: Ctx, e: number, i: number, s: number): Times => { const o = c.own[e]?.[i % 7]; return o && o.s === s ? o : c.std[s] }
 
 export function toRow(c: Ctx, e: number): Int8Array {
   const row = new Int8Array(c.N).fill(-1), id = c.p.employees[e].id
@@ -221,7 +282,7 @@ type Report = (kind: IssueKind, i: number, value: number) => void
 
 /** Cost of one person's whole row. Every rule broken adds HARD; everything else is a soft cost. */
 export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): number {
-  const { p, N, S, start, end, paid, night } = c
+  const { p, N, S, std, night } = c, own = c.own[e]
   // someone on a fixed cycle works that cycle: its own rhythm and weekend share are not faults
   const cyclic = !!c.pattern[e] && p.weights.rotation > 0
   const r = p.rules, w = cyclic ? { ...p.weights, rhythm: 0, fairness: 0, hours: p.weights.hours / 2 } : p.weights
@@ -251,16 +312,20 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
     const s = row[i], live = i >= HISTORY, wk = (i / 7) | 0, wd = i % 7
     if (wd === 0) { weekHours = 0; weekRest = 0; prevWeekLead = weekLead >= 0 ? weekLead : prevWeekLead; weekLead = -1 }
 
+    const o = own ? own[wd] : null
+    // a standing agreement gives way only to the rules
+    if (live && o && o.s >= 0 && s !== o.s && c.max[(i - HISTORY) * S + o.s] && !B[(i - HISTORY) * S + o.s]) soft += AGREED
     if (s >= 0) {
-      const from = i * DAY + start[s], gap = from - lastEnd, d = i - HISTORY
+      const x = o && o.s === s ? o : std[s]
+      const from = i * DAY + x.start, gap = from - lastEnd, d = i - HISTORY
       weekRest = Math.max(weekRest, restIn(lastEnd, from, wk))
       run = lastIdx === i - 1 ? run + 1 : 1
       const nr = nightRun
-      nightRun = night[s] ? (lastIdx === i - 1 && last >= 0 && night[last] ? nightRun + 1 : 1) : 0
-      weekHours += paid[s]
+      nightRun = x.night ? (lastIdx === i - 1 && last >= 0 && night[last] ? nightRun + 1 : 1) : 0
+      weekHours += x.paid
       if (live) {
-        hours += paid[s]
-        if (night[s]) nights++
+        hours += x.paid
+        if (x.night) nights++
         if (wd >= 5) weekendShifts++
         const k = d * S + s
         if (B[k]) bad(B[k] === 2 ? 'cannot' : 'absence', i, 0)
@@ -275,7 +340,7 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
         if (gap < r.minRest * 60) bad('rest', i, gap / 60)
         if (run > r.maxConsecDays) bad('streak', i, run)
         if (nightRun > r.maxConsecNights) bad('nights', i, nightRun)
-        if (nr > 0 && !(night[s] && nightRun > 1) && gap < r.nightRecovery * 60 && gap >= r.minRest * 60) bad('recovery', i, gap / 60)
+        if (nr > 0 && !(x.night && nightRun > 1) && gap < r.nightRecovery * 60 && gap >= r.minRest * 60) bad('recovery', i, gap / 60)
         if (weekHours > r.maxWeekHours + 1e-9) bad('weekHours', i, weekHours)
         }
 
@@ -299,7 +364,7 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
         weekLead = s
         if (live && w.rotation && prevWeekLead === s && (mode === 'forward' || mode === 'backward')) soft += w.rotation * 8
       }
-      lastEnd = i * DAY + end[s]; lastIdx = i; last = s
+      lastEnd = i * DAY + x.end; lastIdx = i; last = s
     } else {
       if (live && w.rhythm && lastIdx === i - 1 && run === 1 && i - 1 >= HISTORY) soft += w.rhythm * 5
       if (lastIdx !== i - 1) run = 0
@@ -318,7 +383,7 @@ export function scanRow(c: Ctx, e: number, row: Int8Array, report?: Report): num
         if (!self && r.maxWeekendsInRow && weekendRun > r.maxWeekendsInRow) bad('weekends', sun ? i : i - 1, weekendRun)
         // look ahead for the rest that follows the week's last shift
         let next = horizon
-        for (let j = i + 1; j < N; j++) if (row[j] >= 0) { next = j * DAY + start[row[j]]; break }
+        for (let j = i + 1; j < N; j++) if (row[j] >= 0) { next = j * DAY + timesOf(c, e, j, row[j]).start; break }
         weekRest = Math.max(weekRest, restIn(lastEnd, next, wk))
         if (!self && weekRest < r.weeklyRest * 60) bad('weekRest', i, weekRest / 60)
       }
@@ -358,10 +423,37 @@ export function whyNot(c: Ctx, e: number, row: Int8Array, d: number, s: number, 
   return null
 }
 
-export function counts(c: Ctx, rows: Int8Array[]): Int16Array {
-  const n = new Int16Array(c.days * c.S)
-  for (const row of rows) for (let d = 0; d < c.days; d++) { const s = row[d + HISTORY]; if (s >= 0) n[d * c.S + s]++ }
+/** Cells of the plan that person e touches on shift s of day d. Closed shifts count only for someone put on them. */
+export function eachHit(c: Ctx, e: number, d: number, s: number, fn: (cell: number, h: Hit) => void) {
+  if (s < 0) return
+  for (const h of timesOf(c, e, d, s).hits) {
+    const cell = d * c.S + h.at
+    if (cell >= 0 && cell < c.need.length && (h.main || c.max[cell])) fn(cell, h)
+  }
+}
+/** First slice of a cell in the coverage array. */
+export const sliceOf = (c: Ctx, cell: number) => ((cell / c.S) | 0) * c.M + c.sliceAt[cell % c.S]
+
+/** People present in every slice of every shift. */
+export function coverage(c: Ctx, rows: Int8Array[]): Int16Array {
+  const n = new Int16Array(c.days * c.M)
+  rows.forEach((row, e) => { for (let d = 0; d < c.days; d++) eachHit(c, e, d, row[d + HISTORY], (cell, h) => { const at = sliceOf(c, cell); for (const q of h.q) n[at + q]++ }) })
   return n
+}
+/** Fewest and most people present at any moment of a shift. */
+export function presence(c: Ctx, n: Int16Array, cell: number): [number, number] {
+  const at = sliceOf(c, cell), k = c.slices[cell % c.S].length
+  let lo = n[at], hi = lo
+  for (let i = 1; i < k; i++) { const v = n[at + i]; if (v < lo) lo = v; if (v > hi) hi = v }
+  return [lo, hi]
+}
+/** Would person e on shift s of day d be one too many at some moment? What they do now is set aside. */
+export function crowded(c: Ctx, n: Int16Array, e: number, row: Int8Array, d: number, s: number): boolean {
+  const mine = new Set<number>()
+  eachHit(c, e, d, row[d + HISTORY], (cell, h) => h.q.forEach(q => mine.add(sliceOf(c, cell) + q)))
+  let full = false
+  eachHit(c, e, d, s, (cell, h) => { for (const q of h.q) { const k = sliceOf(c, cell) + q; if (n[k] - (mine.has(k) ? 1 : 0) >= c.max[cell]) full = true } })
+  return full
 }
 
 export function skillCount(c: Ctx, rows: Int8Array[], d: number, s: number, skill: string): number {
@@ -369,11 +461,15 @@ export function skillCount(c: Ctx, rows: Int8Array[], d: number, s: number, skil
 }
 
 export function findGaps(c: Ctx, rows: Int8Array[]): Gap[] {
-  const n = counts(c, rows), out: Gap[] = []
+  const n = coverage(c, rows), out: Gap[] = []
   for (let d = 0; d < c.days; d++) for (const s of c.order) {
     const need = c.need[d * c.S + s], date = fromDay(c.day0 + d), shiftId = c.p.shifts[s].id
-    const missing = need - n[d * c.S + s]
-    if (missing > 0) out.push({ date, shiftId, missing })
+    const cuts = c.slices[s], at = sliceOf(c, d * c.S + s)
+    for (let i = 0; i < cuts.length; i++) {
+      const missing = need - n[at + i], from = cuts[i].from
+      while (i + 1 < cuts.length && need - n[at + i + 1] === missing) i++
+      if (missing > 0) out.push({ date, shiftId, missing, ...(from === c.start[s] && cuts[i].to === c.end[s] ? {} : { from, to: cuts[i].to }) })
+    }
     for (const [skill, k] of Object.entries(c.p.shifts[s].skills)) {
       const lack = Math.min(k, need) - skillCount(c, rows, d, s, skill)
       if (lack > 0) out.push({ date, shiftId, missing: lack, skill })

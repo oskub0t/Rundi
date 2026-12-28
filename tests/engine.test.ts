@@ -204,6 +204,53 @@ describe('agreed hours', () => {
   })
 })
 
+describe('own hours on a weekday', () => {
+  // 8-16 and 16-22 with three places each; one person comes in every Thursday 10-17
+  const clinic = (n: number, places = 3) => {
+    const p = draftProject('x', true), day = p.shifts[0]
+    Object.assign(day, { start: 480, duration: 480, need: [places, places, places, places, places, 0, 0], max: places })
+    p.shifts.push({ ...structuredClone(day), id: 'eve', start: 960, duration: 360 })
+    p.employees = Array.from({ length: n }, (_, i) => newEmployee('P' + i, true, null))
+    p.employees[0].own[3] = { start: 600, end: 1020 }
+    return p
+  }
+  const thursdays = (p: Project) => [0, 1, 2, 3].map(w => addDays(p.start, w * 7 + 3))
+  it('plans them every week, counts the hours and never has too many in at once', () => {
+    const p = clinic(9), q = solve(p, 900).p, a = analyse(q), id = p.employees[0].id
+    expect(a.issues).toEqual([]); expect(a.over).toEqual([])
+    thursdays(q).forEach(d => {
+      expect(q.assignments[id][d]).toBe('open')
+      let most = 0
+      for (let m = 480; m < 1320; m += 30) most = Math.max(most, q.employees.filter(e => {
+        const s = q.shifts.find(x => x.id === q.assignments[e.id]?.[d]); if (!s) return false
+        const h = e.own[3] ?? { start: s.start, end: s.start + s.duration }; return h.start <= m && h.end > m
+      }).length)
+      expect(most).toBeLessThanOrEqual(3)
+    })
+    const c = a.ctx.own[0]![3]!; expect(c.paid).toBe(7)
+  })
+  it('reports only the hours left open', () => {
+    const p = clinic(1, 1), id = p.employees[0].id, thu = addDays(p.start, 3)
+    p.assignments = { [id]: { [thu]: 'open' } }
+    const a = analyse(p); expect(a.people[0].hours).toBe(7)
+    expect(a.gaps.filter(g => g.date === thu).map(g => [g.shiftId, g.from, g.to])).toEqual([['open', 480, 600], ['eve', 1020, 1320]])
+  })
+  it('gives way to an absence, and ignores the shift grid that day', () => {
+    const p = clinic(4), e = p.employees[0]; e.prefs[3] = { open: -2, eve: 1 }
+    e.absences = [{ id: 'a', type: 'annual', from: addDays(p.start, 3), to: addDays(p.start, 3) }]
+    const q = solve(p, 500).p, got = thursdays(q).map(d => q.assignments[e.id][d]); expect(got).toEqual([undefined, 'open', 'open', 'open'])
+  })
+  it('shares places between openings that overlap', () => {
+    const p = clinic(8); p.employees[0].own[3] = null; p.shifts[1].start = 720; p.shifts[1].duration = 480 // 8-16 and 12-20
+    const q = solve(p, 900).p, a = analyse(q); expect(a.over).toEqual([])
+    a.daily.forEach((_, d) => expect(a.rows.filter(r => r[d + 14] >= 0).length).toBeLessThanOrEqual(3))
+  })
+  it('survives saving, and drops nonsense', () => {
+    const p = clinic(2); (p.employees[1].own as unknown[])[0] = { start: 900, end: 'x' }
+    const q = normalize(JSON.parse(JSON.stringify(p)))!; expect(q.employees[0].own[3]).toEqual({ start: 600, end: 1020 }); expect(q.employees[1].own[0]).toBeNull()
+  })
+})
+
 describe('normalize', () => {
   it('round-trips', () => { const p = sampleProject('en'); expect(normalize(JSON.parse(JSON.stringify(p)))).toEqual(p) })
   it('reads plans saved before there was an upper limit', () => {

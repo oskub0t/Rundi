@@ -4,7 +4,7 @@
  * planner leaves a shift open rather than break one; people can still override by hand.
  */
 import type { Assignments, Project } from './types'
-import { compile, HARD, HISTORY, scanRow, toRow, patternAt, type Ctx } from './rules'
+import { compile, coverage, eachHit, HARD, HISTORY, presence, scanRow, sliceOf, toRow, patternAt, type Ctx } from './rules'
 import { fromDay } from './dates'
 
 // Between the fewest and the most people a shift can take, extra hands cost next to nothing:
@@ -68,18 +68,29 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
   })
   const cost = rows.map((r, e) => scanRow(c, e, r))
 
-  const n = new Int16Array(days * S)
+  const n = new Int16Array(days * c.M) // people present, slice by slice
   const skills: { s: number; k: number; has: boolean[]; n: Int16Array }[] = []
   p.shifts.forEach((sh, s) => { for (const [name, k] of Object.entries(sh.skills)) if (k > 0) skills.push({ s, k, has: p.employees.map(e => e.skills.includes(name)), n: new Int16Array(days) }) })
-  const bump = (e: number, d: number, s: number, by: number) => {
-    if (s < 0) return
-    n[d * S + s] += by
-    for (const q of skills) if (q.s === s && q.has[e]) q.n[d] += by
+  /** Adds or takes away a person and returns the change in cost. */
+  const bump = (e: number, d: number, s: number, by: number): number => {
+    let delta = 0
+    eachHit(c, e, d, s, (cell, h) => {
+      delta -= cellCost(cell)
+      const at = sliceOf(c, cell)
+      for (const q of h.q) n[at + q] += by
+      if (h.main) for (const q of skills) if (q.s === s && q.has[e]) q.n[d] += by
+      delta += cellCost(cell)
+    })
+    return delta
   }
-  const cellCost = (d: number, s: number): number => {
-    if (s < 0) return 0
-    const need = c.need[d * S + s], diff = need - n[d * S + s], over = n[d * S + s] - c.max[d * S + s]
-    let v = diff > 0 ? UNDER * diff + UNDER_SQ * diff * diff : EXTRA * diff * diff
+  const cellCost = (cell: number): number => {
+    const d = (cell / S) | 0, s = cell % S, need = c.need[cell], max = c.max[cell], cuts = c.slices[s], at = sliceOf(c, cell)
+    let v = 0, over = 0
+    for (let i = 0; i < cuts.length; i++) {
+      const k = n[at + i], diff = need - k
+      v += cuts[i].share * (diff > 0 ? UNDER * diff + UNDER_SQ * diff * diff : EXTRA * diff * diff)
+      if (k - max > over) over = k - max
+    }
     if (over > 0) v += OVER * over
     for (const q of skills) if (q.s === s) v += SKILL * Math.max(0, Math.min(q.k, need) - q.n[d])
     return v
@@ -87,7 +98,16 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
   rows.forEach((r, e) => { for (let d = 0; d < days; d++) bump(e, d, r[d + HISTORY], 1) })
 
   let total = cost.reduce((a, b) => a + b, 0)
-  for (let d = 0; d < days; d++) for (let s = 0; s < S; s++) total += cellCost(d, s)
+  for (let k = 0; k < days * S; k++) total += cellCost(k)
+
+  // agreed own hours go in first and the shifts are filled around them
+  c.own.forEach((own, e) => { if (own) for (let d = 0; d < days; d++) {
+    const s = own[d % 7]?.s ?? -1, i = d + HISTORY
+    if (s < 0 || rows[e][i] >= 0 || c.locked[e][d] || c.blocked[e][d * S + s] || !c.max[d * S + s]) continue
+    rows[e][i] = s
+    const rc = scanRow(c, e, rows[e]), delta = rc - cost[e] + bump(e, d, s, 1)
+    if (delta < HARD / 2) { cost[e] = rc; total += delta } else { rows[e][i] = -1; bump(e, d, s, -1) }
+  } })
 
   /** Greedy pass: scarcest shifts first, cheapest legal person each time. */
   const slots: number[] = []
@@ -96,7 +116,7 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
   slots.sort((a, b) => ((a / S) | 0) - ((b / S) | 0) || free(a) - free(b))
   for (const k of slots) {
     const d = (k / S) | 0, s = k % S, i = d + HISTORY
-    while (n[k] < c.need[k]) {
+    while (presence(c, n, k)[0] < c.need[k]) {
       let be = -1, bd = Infinity
       for (let e = 0; e < E; e++) {
         const row = rows[e]
@@ -109,9 +129,9 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
         if (delta < bd) { bd = delta; be = e }
       }
       if (be < 0) break
-      total -= cellCost(d, s) + cost[be]
-      rows[be][i] = s; bump(be, d, s, 1); cost[be] = scanRow(c, be, rows[be])
-      total += cellCost(d, s) + cost[be]
+      const extra = bump(be, d, s, 1)
+      if (extra > HARD / 2) { bump(be, d, s, -1); break } // only part of the shift is open, the rest is full
+      rows[be][i] = s; total += extra - cost[be]; cost[be] = scanRow(c, be, rows[be]); total += cost[be]
     }
   }
 
@@ -123,9 +143,8 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
   const setCell = (e: number, d: number, s: number, T: number) => {
     const i = d + HISTORY, old = rows[e][i]
     if (old === s || c.locked[e][d] || (s >= 0 && c.blocked[e][d * S + s])) return
-    const before = cellCost(d, old) + cellCost(d, s) + cost[e]
-    rows[e][i] = s; bump(e, d, old, -1); bump(e, d, s, 1)
-    const rc = scanRow(c, e, rows[e]), delta = cellCost(d, old) + cellCost(d, s) + rc - before
+    rows[e][i] = s
+    const moved = bump(e, d, old, -1) + bump(e, d, s, 1), rc = scanRow(c, e, rows[e]), delta = moved + rc - cost[e]
     if (accept(delta, T)) { cost[e] = rc; total += delta; if (delta < 0) saveBest() }
     else { rows[e][i] = old; bump(e, d, s, -1); bump(e, d, old, 1) }
   }
@@ -142,6 +161,17 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
     }
     if (!differs) return
     const swap = () => { for (let x = d; x < to; x++) { const i = x + HISTORY, t = ra[i]; ra[i] = rb[i]; rb[i] = t } }
+    if (c.own[a] || c.own[b]) { // hours may differ between the two, so presence is counted again
+      const move = () => {
+        let v = 0
+        for (let x = d; x < to; x++) { const i = x + HISTORY; if (ra[i] !== rb[i]) v += bump(a, x, ra[i], -1) + bump(b, x, rb[i], -1) + bump(a, x, rb[i], 1) + bump(b, x, ra[i], 1) }
+        swap()
+        return v
+      }
+      const moved = move(), ca = scanRow(c, a, ra), cb = scanRow(c, b, rb), delta = moved + ca + cb - cost[a] - cost[b]
+      if (accept(delta, T)) { cost[a] = ca; cost[b] = cb; total += delta; if (delta < 0) saveBest() } else move()
+      return
+    }
     // headcount is unchanged by a swap; only skills can move
     const skillSum = () => { let v = 0; for (const q of skills) for (let x = d; x < to; x++) v += SKILL * Math.max(0, Math.min(q.k, c.need[x * S + q.s]) - q.n[x]); return v }
     const skillMove = () => { for (const q of skills) if (q.has[a] !== q.has[b]) for (let x = d; x < to; x++) {
@@ -172,15 +202,14 @@ export function createSolver(input: Project, budgetMs: number, seed = 1, clock: 
           if (m < 0.5) swapBlock(pick(E), pick(E), pick(days), 1 + (rand() < 0.5 ? 0 : pick(7)), T)
           else if (m < 0.7 && slots.length) {
             const slot = slots[pick(slots.length)]
-            if (n[slot] < c.need[slot]) setCell(pick(E), (slot / S) | 0, slot % S, T)
+            if (presence(c, n, slot)[0] < c.need[slot]) setCell(pick(E), (slot / S) | 0, slot % S, T)
           } else setCell(pick(E), pick(days), pick(S + 1) - 1, T)
         }
       }
       spent += clock() - from
       let filled = 0
-      const bn = new Int16Array(days * S)
-      for (const r of best) for (let d = 0; d < days; d++) { const s = r[d + HISTORY]; if (s >= 0) bn[d * S + s]++ }
-      for (let k = 0; k < bn.length; k++) filled += Math.min(bn[k], c.need[k])
+      const bn = coverage(c, best)
+      for (let k = 0; k < days * S; k++) filled += Math.min(presence(c, bn, k)[0], c.need[k])
       return { t: Math.min(1, spent / budgetMs), filled, needed, cost: bestTotal }
     },
     result() {

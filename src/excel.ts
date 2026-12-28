@@ -8,7 +8,8 @@ import type { Lang, Project } from './engine/types'
 import { analyse } from './engine/analytics'
 import { daysOf, normalize } from './engine/model'
 import { holidayOn, isISO, isoWeek, toDay, weekday } from './engine/dates'
-import { clock, words, fmtRange } from './i18n'
+import { ownShift, timesOf, eachHit, HISTORY } from './engine/rules'
+import { clock, hours, words, fmtRange } from './i18n'
 
 const DATA = 'rundi', CHUNK = 30000, HEAD = 5, FIRST = 4 // roster: row 5 is the date row, column D the first day
 const FILL = ['FFFBE3A6', 'FFF6C3D3', 'FFC5C8F4', 'FFB3E4DA', 'FFF9CDB4', 'FFDAD2EC']
@@ -55,13 +56,17 @@ function rosterSheet(wb: Workbook, p: Project, lang: Lang, full: boolean) {
     ws.getCell(r, 1).value = e.id
     ws.getCell(r, 2).value = e.name
     const parts = p.shifts.map(s => `COUNTIF(${col(FIRST)}${r}:${lastCol}${r},"${s.letter[lang].replace(/"/g, '""')}")*${Math.max(0, s.duration - s.unpaidBreak) / 60}`)
+    // days with hours of their own show the hours instead of the shift's letter
+    const mine = new Map((a.ctx.own[i] ?? []).flatMap(x => (x && x.s >= 0 ? [[hours(x), x.paid]] : [])))
+    mine.forEach((paid, label) => parts.push(`COUNTIF(${col(FIRST)}${r}:${lastCol}${r},"${label}")*${paid}`))
     ws.getCell(r, 3).value = { formula: parts.join('+') || '0', result: a.people[i].hours }
     ws.getCell(r, 3).numFmt = '0.0'
     days.forEach((iso, k) => {
       const c = ws.getCell(r, FIRST + k), s = p.shifts.find(x => x.id === p.assignments[e.id]?.[iso])
       c.border = box
       c.alignment = { horizontal: 'center' }
-      if (s) { c.value = s.letter[lang]; c.fill = solid(FILL[s.color]); c.font = { bold: true, color: { argb: INK } } }
+      const own = s ? a.ctx.own[i]?.[weekday(toDay(iso))] : null
+      if (s) { c.value = own && p.shifts[own.s] === s ? hours(own) : s.letter[lang]; c.fill = solid(FILL[s.color]); c.font = { bold: true, color: { argb: INK } }; if (c.value !== s.letter[lang]) c.alignment = { horizontal: 'center', shrinkToFit: true } }
       else if (full && a.ctx.absent[i][k] === 1) c.fill = solid(ABSENT)
       else if (weekday(toDay(iso)) >= 5) c.fill = solid(WEEKEND)
     })
@@ -72,7 +77,17 @@ function rosterSheet(wb: Workbook, p: Project, lang: Lang, full: boolean) {
     ws.getCell(r, 2).fill = solid(FILL[s.color])
     days.forEach((_, k) => {
       const c = col(FIRST + k), cell = ws.getCell(r, FIRST + k)
-      cell.value = { formula: `COUNTIF(${c}${HEAD + 1}:${c}${Math.max(last, HEAD + 1)},"${s.letter[lang].replace(/"/g, '""')}")`, result: a.daily[k].have[i] }
+      const range = `${c}${HEAD + 1}:${c}${Math.max(last, HEAD + 1)}`, labels = new Set<string>([s.letter[lang].replace(/"/g, '""')])
+      // everyone in on this shift, and those whose own hours reach into it
+      let there = 0
+      p.employees.forEach((_, e) => {
+        const now = a.rows[e][k + HISTORY]
+        if (now < 0) return
+        const x = timesOf(a.ctx, e, k, now)
+        if (x === a.ctx.std[now]) { if (now === i) there++; return }
+        eachHit(a.ctx, e, k, now, at => { if (at === k * a.ctx.S + i) { labels.add(hours(x)); there++ } })
+      })
+      cell.value = { formula: [...labels].map(l => `COUNTIF(${range},"${l}")`).join('+'), result: there }
       cell.alignment = { horizontal: 'center' }
       cell.font = a.daily[k].have[i] < a.daily[k].need[i] ? { bold: true, color: { argb: 'FFB3261E' } } : { color: { argb: INK } }
     })
@@ -100,7 +115,7 @@ export async function buildWorkbook(p: Project, lang: Lang, full: boolean): Prom
       p.employees.map(e => [e.name, e.hours === null ? t.shared : e.hoursMax ? `${e.hours}–${e.hoursMax}` : e.hours, e.self ? t.selfOne : t.staffOne, e.skills.join(', '), t.rot[e.rotation.mode],
         e.rotation.mode === 'pattern' ? e.rotation.pattern.map(x => p.shifts.find(s => s.id === x)?.letter[lang] ?? '-').join('') : null]))
     table(add(t.prefsTitle), [t.name, t.shiftTypes, ...t.weekdays],
-      p.employees.flatMap(e => p.shifts.map(s => [e.name, s.name[lang], ...e.prefs.map(d => t.pref[String(d[s.id] ?? 0)])])))
+      p.employees.flatMap(e => p.shifts.map(s => [e.name, s.name[lang], ...e.prefs.map((d, wd) => { const h = e.own[wd]; return h ? (p.shifts[ownShift(p, wd, h)] === s ? hours(h) : null) : t.pref[String(d[s.id] ?? 0)] })])))
     table(add(t.absTitle), [t.name, t.type, t.from, t.to],
       p.employees.flatMap(e => e.absences.map(x => [e.name, t.abs[x.type], new Date(`${x.from}T00:00:00Z`), new Date(`${x.to}T00:00:00Z`)])))
     table(add(t.nav.shifts), [t.name, t.letter, t.startTime, `${t.duration} (${t.h})`, `${t.brk} (${t.min})`, t.most, ...t.weekdays, ...p.skills],
@@ -162,7 +177,8 @@ export async function readWorkbook(buf: ArrayBuffer): Promise<Imported> {
       const mine = (project.assignments[id] ??= {})
       for (const [n, iso] of dates) {
         const v = text(row.getCell(n).value).trim().toUpperCase()
-        const s = project.shifts.find(x => x.letter[lang].toUpperCase() === v)
+        const wd = weekday(toDay(iso)), own = people.get(id)!.own[wd]
+        const s = own && v === hours(own) ? project.shifts[ownShift(project, wd, own)] : project.shifts.find(x => x.letter[lang].toUpperCase() === v)
         if (v && !s) { unknown.add(v.slice(0, 12)); continue }
         if ((mine[iso] ?? '') === (s?.id ?? '')) continue
         if (s) mine[iso] = s.id; else delete mine[iso]
