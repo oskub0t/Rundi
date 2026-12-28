@@ -1,0 +1,45 @@
+/* Dose tokens, app scale. Paper is moved off cream to a cool white; shift colours were checked for colour-blind separation. */
+:root {
+  color-scheme: light;
+  --space-3xs: 0.125rem; --space-2xs: 0.25rem; --space-xs: 0.5rem; --space-sm: 0.75rem; --space-md: 1rem; --space-lg: 1.5rem; --space-xl: 2.5rem; --space-2xl: 4rem;
+  --text-xs: 0.75rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.2rem; --text-xl: 1.44rem; --text-2xl: 2.074rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --dur-micro: 120ms; --dur-short: 220ms;
+  --z-sticky: 10; --z-corner: 20; --z-bar: 30; --z-toast: 50;
+  --color-paper: oklch(97.6% 0.007 160); --color-paper-2: oklch(99.4% 0.003 160); --color-paper-3: oklch(94% 0.014 160);
+  --color-ink: oklch(21% 0.025 170); --color-ink-2: oklch(31% 0.02 170); --color-muted: oklch(47% 0.024 165);
+  --color-rule: oklch(89% 0.012 160); --color-edge: oklch(62% 0.02 165);
+  --color-accent: oklch(50% 0.13 160); --color-accent-deep: oklch(42% 0.11 162); --color-accent-soft: oklch(91% 0.055 160); --color-accent-ink: oklch(99% 0.006 160);
+  --color-focus: oklch(45% 0.14 160); --color-error: oklch(50% 0.19 27); --color-error-soft: oklch(94% 0.03 27);
+  --color-veil: oklch(21% 0.025 170 / 0.38);
+  --s0: #eba200; --s1: #d6456f; --s2: #3f51c9; --s3: #00a184; --s4: #e0662a; --s5: #7d6bb8;
+  --tint: 34%; --glint: oklch(100% 0 0 / 0.75);
+  --font-display: "Schibsted Grotesk Variable", ui-sans-serif, sans-serif; --font-body: "Instrument Sans Variable", ui-sans-serif, sans-serif;
+  --radius-card: 0.875rem; --radius-input: 0.625rem; --radius-lid: 0.4rem; --radius-pill: 999px;
+  --shadow-lift: 0 1px 1px oklch(30% 0.03 165 / 0.1), 0 1.25rem 2.5rem -1rem oklch(36% 0.06 165 / 0.35);
+}
+[data-mode="dark"] {
+  color-scheme: dark;
+  --color-paper: oklch(17% 0.012 170); --color-paper-2: oklch(20.5% 0.013 170); --color-paper-3: oklch(26% 0.016 170);
+  --color-ink: oklch(95% 0.008 160); --color-ink-2: oklch(87% 0.01 160); --color-muted: oklch(73% 0.018 165);
+  --color-rule: oklch(32% 0.014 170); --color-edge: oklch(56% 0.02 165);
+  --color-accent: oklch(72% 0.13 160); --color-accent-deep: oklch(78% 0.12 160); --color-accent-soft: oklch(36% 0.06 160); --color-accent-ink: oklch(17% 0.03 165);
+  --color-focus: oklch(80% 0.13 160); --color-error: oklch(74% 0.14 27); --color-error-soft: oklch(30% 0.06 27);
+  --color-veil: oklch(8% 0.01 170 / 0.6);
+  --s0: #d28e05; --s1: #e0568a; --s2: #7f86f0; --s3: #00a888; --s4: #e76624; --s5: #a78bd0;
+  --tint: 42%; --glint: oklch(100% 0 0 / 0.12);
+  --shadow-lift: inset 0 0 0 1px var(--color-rule);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode]) {
+    color-scheme: dark;
+    --color-paper: oklch(17% 0.012 170); --color-paper-2: oklch(20.5% 0.013 170); --color-paper-3: oklch(26% 0.016 170);
+    --color-ink: oklch(95% 0.008 160); --color-ink-2: oklch(87% 0.01 160); --color-muted: oklch(73% 0.018 165);
+    --color-rule: oklch(32% 0.014 170); --color-edge: oklch(56% 0.02 165);
+    --color-accent: oklch(72% 0.13 160); --color-accent-deep: oklch(78% 0.12 160); --color-accent-soft: oklch(36% 0.06 160); --color-accent-ink: oklch(17% 0.03 165);
+    --color-focus: oklch(80% 0.13 160); --color-error: oklch(74% 0.14 27); --color-error-soft: oklch(30% 0.06 27);
+    --color-veil: oklch(8% 0.01 170 / 0.6);
+    --s0: #d28e05; --s1: #e0568a; --s2: #7f86f0; --s3: #00a888; --s4: #e76624; --s5: #a78bd0;
+    --tint: 42%; --glint: oklch(100% 0 0 / 0.12);
+    --shadow-lift: inset 0 0 0 1px var(--color-rule);
+  }
+}

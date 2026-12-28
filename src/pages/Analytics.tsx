@@ -1,0 +1,141 @@
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import type { Lang, Project } from '../engine/types'
+import { standby, type Analytics as A, type PersonStats } from '../engine/analytics'
+import { toDay, weekday } from '../engine/dates'
+import { fmtDate, fmtEur, fmtNum, fmtPct, fmtSigned, type T } from '../i18n'
+
+type Sort = 'name' | 'strain' | 'hours' | 'nights' | 'weekends'
+
+export function Analytics({ p, a, t, lang }: { p: Project; a: A; t: T; lang: Lang }) {
+  const spare = useMemo(() => standby(a), [a])
+  const [sort, setSort] = useState<Sort>('strain')
+  if (!a.people.some(x => x.total)) return <main className="page analytics"><header className="page-head"><div><h1>{t.anTitle}</h1></div></header><p className="empty">{t.anEmpty}</p></main>
+
+  const num = (n: number, d = 1) => fmtNum(lang, n, d)
+  const people = a.people.filter(x => x.total || !x.onCall)
+  const maxHours = Math.max(1, ...people.map(x => Math.max(x.hours, x.target)))
+  const maxShifts = Math.max(1, ...people.map(x => x.total))
+  const maxDuty = Math.max(1, ...a.onDuty.flat())
+  const flat = spare.flat().filter((x): x is number => x !== null), zero = flat.filter(x => x === 0).length
+  const key: Record<Sort, (x: PersonStats, y: PersonStats) => number> = {
+    name: (x, y) => x.name.localeCompare(y.name, lang), strain: (x, y) => y.strain - x.strain, hours: (x, y) => y.hours - y.target - (x.hours - x.target),
+    nights: (x, y) => y.nights - x.nights, weekends: (x, y) => y.weekends - x.weekends,
+  }
+  const sorted = [...people].sort(key[sort])
+  const kpis: [string, string, string?, boolean?][] = [
+    [fmtPct(lang, a.needed ? a.filled / a.needed : 1), t.kpiFilled, `${a.filled}/${a.needed}`],
+    [num(a.issues.length, 0), t.kpiIssues, undefined, a.issues.length > 0],
+    [a.prefScore === null ? '–' : fmtPct(lang, a.prefScore), t.kpiPref],
+    [num(a.fairness.score, 0), t.kpiFair, t.kpiFairHint],
+    a.cost ? [fmtEur(lang, a.cost.total), t.kpiCost] : [`${num(a.totalHours, 0)} ${t.h}`, t.kpiHours],
+  ]
+  const Head = ({ k, children }: { k: Sort; children: ReactNode }) => <th scope="col" aria-sort={sort === k ? (k === 'name' ? 'ascending' : 'descending') : undefined}><button type="button" onClick={() => setSort(k)}>{children}</button></th>
+
+  return (
+    <main className="page analytics">
+      <header className="page-head"><div><h1>{t.anTitle}</h1></div></header>
+      <dl className="kpis">{kpis.map(([v, l, tip, bad]) => <div key={l} data-tip={tip} tabIndex={tip ? 0 : undefined}><dt>{l}</dt><dd className={`num ${bad ? 'bad' : ''}`}>{v}</dd></div>)}</dl>
+
+      <div className="charts">
+        <section>
+          <h2>{t.chHours}</h2><p className="quiet">{t.chHoursHint}</p>
+          <ul className="bars">{people.map(x => (
+            <li key={x.id} tabIndex={0} data-tip={`${x.name}: ${num(x.hours)} ${t.h}${x.onCall ? '' : ` / ${num(x.target)} ${t.h} (${fmtSigned(lang, x.hours - x.target)})`}`}>
+              <span className="bar-name">{x.name}</span>
+              <span className="track" aria-hidden="true"><i className="fill-accent" style={{ width: `${(100 * x.hours) / maxHours}%` }} />{!x.onCall && <b className="tick" style={{ left: `${(100 * x.target) / maxHours}%` }} />}</span>
+              <span className="num bar-value">{num(x.hours, 0)}{!x.onCall && <span className="quiet"> / {num(x.target, 0)}</span>}</span>
+            </li>
+          ))}</ul>
+        </section>
+
+        <section>
+          <h2>{t.chMix}</h2>
+          <ul className="legend">{p.shifts.map(s => <li key={s.id}><span className={`swatch fill-${s.color}`} aria-hidden="true" />{s.name[lang]}</li>)}</ul>
+          <ul className="bars">{people.map(x => (
+            <li key={x.id} tabIndex={0} data-tip={`${x.name}: ${p.shifts.map((s, i) => `${s.name[lang]} ${x.shifts[i]}`).join(', ')}`}>
+              <span className="bar-name">{x.name}</span>
+              <span className="track stack" aria-hidden="true">{p.shifts.map((s, i) => x.shifts[i] > 0 && <i key={s.id} className={`fill-${s.color}`} style={{ width: `${(100 * x.shifts[i]) / maxShifts}%` }} />)}</span>
+              <span className="num bar-value">{x.total}</span>
+            </li>
+          ))}</ul>
+        </section>
+
+        <section>
+          <h2>{t.chFair}</h2><p className="quiet">{t.chFairHint}</p>
+          <Diverging people={people.filter(x => !x.onCall)} t={t} lang={lang} />
+        </section>
+
+        <section>
+          <h2>{t.chHeat}</h2><p className="quiet">{t.chHeatHint}</p>
+          <table className="heat">
+            <thead><tr><td />{a.onDuty[0].map((_, h) => <th key={h} scope="col">{h % 6 === 0 ? h : <span className="visually-hidden">{h}</span>}</th>)}</tr></thead>
+            <tbody>{a.onDuty.map((row, d) => (
+              <tr key={d}><th scope="row">{t.weekdays[d]}</th>{row.map((v, h) => {
+                const short = v < a.wanted[d][h] - 0.05
+                return <td key={h} className={short ? 'unmet' : ''} style={{ '--v': `${Math.round((100 * v) / maxDuty)}%` } as CSSProperties} data-tip={`${t.weekdays[d]} ${h}–${h + 1}: ${num(v)} ${t.people}, ${t.needed} ${num(a.wanted[d][h])}`}><span className="visually-hidden">{num(v)}</span></td>
+              })}</tr>
+            ))}</tbody>
+          </table>
+          <p className="scale num" aria-hidden="true"><span>0</span><i /><span>{num(maxDuty)}</span></p>
+        </section>
+
+        <section className="full">
+          <h2>{t.chStandby}</h2>
+          <p>{t.standbyZero(zero, flat.length)} <span className="quiet">{t.chStandbyHint}</span></p>
+          <div className="scroll" tabIndex={0} role="group" aria-label={t.chStandby}>
+            <table className="standby">
+              <thead><tr><td />{a.daily.map((x, d) => <th key={x.date} scope="col" className={d % 7 === 0 ? 'week-start' : ''}><span>{t.weekdays[weekday(toDay(x.date))]}</span> {Number(x.date.slice(8))}</th>)}</tr></thead>
+              <tbody>{p.shifts.map((s, i) => (
+                <tr key={s.id}><th scope="row">{s.name[lang]}</th>{spare.map((day, d) => <td key={d} className={`num ${d % 7 === 0 ? 'week-start' : ''} ${day[i] === 0 ? 'none' : day[i] === null ? 'na' : ''}`} style={{ '--v': `${Math.min(100, (day[i] ?? 0) * 16)}%` } as CSSProperties} data-tip={day[i] === null ? undefined : `${s.name[lang]} ${fmtDate(lang, a.daily[d].date)}: ${day[i]} ${t.standby}`}>{day[i]}</td>)}</tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="full">
+          <h2>{t.chStrain}</h2><p className="quiet">{t.chStrainHint}</p>
+          <div className="scroll" tabIndex={0} role="group" aria-label={t.chStrain}>
+            <table className="people-table">
+              <thead><tr>
+                <Head k="name">{t.name}</Head><Head k="strain">{t.col.strain}</Head><Head k="hours">{t.kpiHours}</Head><Head k="nights">{t.nightsCol}</Head><Head k="weekends">{t.weekendsCol}</Head>
+                <th scope="col">{t.col.free}</th><th scope="col">{t.col.longest}</th><th scope="col">{t.col.shortest}</th><th scope="col">{t.col.lone}</th><th scope="col">{t.col.pref}</th><th scope="col">{t.col.wishes}</th><th scope="col">{t.col.rot}</th>{a.cost && <th scope="col">{t.col.cost}</th>}
+              </tr></thead>
+              <tbody>{sorted.map(x => (
+                <tr key={x.id}><th scope="row">{x.name}</th>
+                  <td><span className="meter"><span className="track" aria-hidden="true"><i className="fill-ink" style={{ width: `${x.strain}%` }} /></span><span className="num">{x.strain}</span></span></td>
+                  <td className="num">{num(x.hours)}{!x.onCall && <span className="quiet"> {fmtSigned(lang, x.hours - x.target, 0)}</span>}</td><td className="num">{x.nights}</td><td className="num">{x.weekends}</td><td className="num">{x.freeWeekends}/{p.weeks}</td><td className="num">{x.longestRun}</td>
+                  <td className="num">{x.shortestRest === null ? '–' : `${num(x.shortestRest)} ${t.h}`}</td><td className="num">{x.loneDaysOff}</td><td className="num">{x.total ? fmtPct(lang, (x.preferred + x.neutral) / x.total) : '–'}</td>
+                  <td className="num">{x.wishes ? `${x.wishesMet}/${x.wishes}` : '–'}</td><td className="num">{x.rotationKept === null ? '–' : fmtPct(lang, x.rotationKept)}</td>{a.cost && <td className="num">{x.cost ? fmtEur(lang, x.cost) : '–'}</td>}</tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </section>
+
+        {a.cost && (
+          <section className="full">
+            <h2>{t.chCost}</h2><p className="quiet">{t.costHint}</p>
+            <ul className="bars cost">{[a.cost.base, a.cost.evening, a.cost.night, a.cost.sunday].map((v, i) => (
+              <li key={i}><span className="bar-name">{t.costParts[i]}</span><span className="track" aria-hidden="true"><i className="fill-accent" style={{ width: `${(100 * v) / Math.max(1, a.cost!.base)}%` }} /></span><span className="num bar-value">{fmtEur(lang, v)}</span></li>
+            ))}</ul>
+          </section>
+        )}
+      </div>
+    </main>
+  )
+}
+
+function Diverging({ people, t, lang }: { people: PersonStats[]; t: T; lang: Lang }) {
+  const cols = [[t.nightsCol, (x: PersonStats) => [x.nights, x.expNights]], [t.weekendsCol, (x: PersonStats) => [x.weekends, x.expWeekends]]] as const
+  const max = Math.max(1, ...people.flatMap(x => cols.map(([, f]) => { const [h, w] = f(x); return Math.abs(h - w) })))
+  return (
+    <table className="diverging">
+      <thead><tr><td />{cols.map(([l]) => <th key={l} scope="col">{l}</th>)}</tr></thead>
+      <tbody>{people.map(x => (
+        <tr key={x.id}><th scope="row">{x.name}</th>{cols.map(([l, f]) => {
+          const [have, want] = f(x), d = have - want, w = (50 * Math.abs(d)) / max
+          return <td key={l} tabIndex={0} data-tip={`${x.name}, ${l.toLowerCase()}: ${have}, ${t.share} ${fmtNum(lang, want)}`}><span className="dv"><span className="dv-track" aria-hidden="true"><i className={d > 0 ? 'over' : 'under'} style={d > 0 ? { left: '50%', width: `${w}%` } : { right: '50%', width: `${w}%` }} /></span><span className="num">{fmtSigned(lang, d)}</span></span></td>
+        })}</tr>
+      ))}</tbody>
+    </table>
+  )
+}
